@@ -1,0 +1,19 @@
+Skyward -- Redmi 9A (dandelion) port
+====================================
+
+This repository is a fork of the original project:
+
+    Skyward - https://github.com/kirklin/skyward
+    Copyright (C) kirklin and the Skyward contributors
+    Licence: GNU General Public License, version 3 (see LICENSE)
+
+The original project is a recovery written in Rust, from scratch. Its
+architecture, UI, installer, module loader, crypto scaffolding and device
+configuration mechanism are that project's work. This fork adds only the
+platform changes the Redmi 9A / 9A Sport (MediaTek MT6765, A-only, 720x1600)
+required, together with devices/dandelion.toml. Those additions are released
+under the same GPL-3.0 licence, and every upstream commit is kept in this
+repository's history with its original author and date.
+
+The port's engineering record, including what was verified on real hardware
+and what is still missing, is in docs/dandelion.md.
