@@ -2,7 +2,13 @@
 
 # Skyward
 
-> **Redmi 9A (`dandelion`) port.** This fork carries a working port for the Redmi 9A / 9A Sport
+> **This is a fork.** The original project is
+> **[kirklin/skyward](https://github.com/kirklin/skyward)** by
+> [kirklin](https://github.com/kirklin): a recovery written in Rust, from scratch, which already
+> supports many phones. Everything in this repository builds on that work, and every change made
+> here stays under the same GPL-3.0 licence.
+
+> **Redmi 9A (`dandelion`) port.** This fork adds a working port for the Redmi 9A / 9A Sport
 > (MediaTek MT6765, A-only, 720x1600). What the phone required, what was verified on hardware and
 > what is still missing is all in [docs/dandelion.md](docs/dandelion.md); flashable images are on
 > the [releases page](https://github.com/Simlalsy/skyward-dandelion/releases).
