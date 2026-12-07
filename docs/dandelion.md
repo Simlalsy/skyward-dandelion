@@ -130,7 +130,7 @@ $adb shell cat /skyward/run/recovery.log   # 诊断日志
 - 原厂recovery.img：`dandelion_images_V12.5.21.0.RCDCNXM_20230411.0000.00_11.0_cn_f9cc332c85\dandelion_images_V12.5.21.0.RCDCNXM_20230411.0000.00_11.0_cn\images\recovery.img`（64MB,v2,page2048,kernel13077096@0x40080000,ramdisk@0x51b00000,cmdline`bootopt=64S3,32N2,64N2 androidboot.selinux=permissive androidboot.usbconfigfs=true`,rdtbo144994,dtb133668@0x47880000）。
 - crDroid包 `crDroidAndroid-16.0-20250909-blossom-v12.0.zip`；vendor解剖 `work/crdroid\vendor-x\`。
 - 字体 `resources\fonts\{MiSansVF.ttf(20MB),KirkMono-Regular.ttf,KirkMono-OFL.txt}`。
-- 工具 `ADB\{adb,fastboot,mkbootimg,unpack_bootimg,repack_bootimg,mkbootfs,lz4}.exe`；Python/Node 在 `C:\Users\simla\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\`。
+- 工具 `ADB\{adb,fastboot,mkbootimg,unpack_bootimg,repack_bootimg,mkbootfs,lz4}.exe`；Python/Node 在 `<runtime>\`。
 
 ## 9. 离线实现进度（手机不在手边期间，全部已编译并打包）
 
