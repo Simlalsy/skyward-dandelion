@@ -7,6 +7,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 mod avb;
+#[cfg(unix)]
 mod described;
 
 use skyward_bootimg::{BootImage, Ramdisk};
@@ -68,6 +69,20 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// A folder of shared libraries to install into the ramdisk's
+        /// /system/lib64, ahead of the vendor's own. A phone whose vendor key
+        /// service was built against libraries the installed system no longer
+        /// carries needs the matching ones beside it, or it cannot register
+        /// with the hardware service directory.
+        #[arg(long)]
+        libs: Option<PathBuf>,
+        /// A 64-bit dynamic loader to install as the ramdisk's
+        /// /system/bin/linker64, the interpreter the vendor programs ask for.
+        /// It must be built together with the libraries given by --libs: a
+        /// loader and a libc that disagree on thread-local storage layout
+        /// crash every vendor program in __init_static_tls.
+        #[arg(long)]
+        linker: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -92,6 +107,7 @@ enum Cmd {
     /// under `out` as the partition and then the path in it. Only the
     /// parts of the package that hold these files are downloaded, each
     /// checked against the package's own sum of it.
+    #[cfg(unix)]
     Described {
         /// The device configuration, devices/<codename>.toml.
         #[arg(long)]
@@ -125,7 +141,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, libs, linker, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -155,6 +171,29 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // Libraries the vendor's key service was built against, placed
+            // where libraries_of looks first for a vendor program, so it binds
+            // to these rather than the installed system's newer namesakes.
+            if let Some(dir) = &libs {
+                let mut names: Vec<_> = std::fs::read_dir(dir)
+                    .with_context(|| format!("read {}", dir.display()))?
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.path().is_file())
+                    .collect();
+                names.sort_by_key(|e| e.file_name());
+                for entry in names {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    let data = std::fs::read(entry.path()).with_context(|| format!("read {}", entry.path().display()))?;
+                    rd.add(&format!("system/lib64/{name}"), 0o644, data)?;
+                }
+            }
+            // The loader the vendor programs ask for, matching the libraries
+            // above. A real file here is left alone by the recovery's own
+            // loader setup, which only symlinks a linker64 that is absent.
+            if let Some(l) = &linker {
+                rd.add("system/bin/linker64", 0o755, read(l)?)?;
+            }
             // On an unlocked device adbd keeps root when ro.secure is 0 and
             // lets any computer in without authorization when ro.adb.secure is
             // 0; init lets a later line of a property file override an earlier
@@ -186,6 +225,7 @@ fn main() -> Result<()> {
                 None => Ok(()),
             }
         }
+        #[cfg(unix)]
         Cmd::Described { config, partitions, out } => {
             let stock = skyward_config::DeviceConfig::load(&config)?.stock.with_context(|| format!("{} names no stock build", config.display()))?;
             let partitions = if partitions.is_empty() { skyward_programs::phone::PARTITIONS.map(str::to_string).to_vec() } else { partitions };
@@ -294,7 +334,7 @@ fn list(image: &Path) -> Result<()> {
         h.header_version(),
         img.kernel.len(),
         img.ramdisk.len(),
-        h.osversionpatch
+        h.osversionpatch()
     );
     if img.ramdisk.is_empty() {
         return Ok(());

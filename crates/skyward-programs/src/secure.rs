@@ -10,10 +10,13 @@ use anyhow::{bail, ensure, Context, Result};
 use skyward_config::Service;
 use std::path::Path;
 
-/// The key service, and the packages whose services it serves besides: it
-/// is one program behind them all.
-const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
+/// The key service of the newer kind, and the packages whose services it
+/// serves besides: it is one program behind them all.
+const KEYMINT: (&str, &str) = ("android.hardware.security.keymint", "IKeyMintDevice");
 const KEY_PACKAGES: [&str; 3] = ["android.hardware.security.keymint", "android.hardware.security.secureclock", "android.hardware.security.sharedsecret"];
+/// The key service of the older kind, on a phone whose firmware predates
+/// KeyMint (MediaTek's beanpod keymaster@4.0).
+const KEYMASTER: (&str, &str) = ("android.hardware.keymaster", "IKeymasterDevice");
 
 /// The credential service and the boot control, each by its package and
 /// its interface; a phone has either as a service of the newer kind or of
@@ -170,6 +173,10 @@ enum Ready {
 pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let start = |out: &mut Vec<Step>, started: Started| out.push(Step::Start(Box::new(started)));
+    let ready = |name: String, kind: Kind| match kind {
+        Kind::Aidl => Ready::Service(name),
+        Kind::Hidl => Ready::HardwareService(name),
+    };
     if let Some(listeners) = named(phone, LISTENERS)? {
         start(&mut out, started(phone, listeners, Ready::Property(LISTENERS_READY), Vec::new()));
     }
@@ -179,14 +186,19 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         }
     }
 
-    ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
-    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
-    start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
-
+    // The key service: the newer KeyMint where the phone describes one, else
+    // the older keymaster over the hardware driver.
+    let (keys_name, keys_kind) = offered(phone, KEYMINT)
+        .or_else(|| offered(phone, KEYMASTER))
+        .context("the phone describes no key service")?;
     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
-    let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
+    // The boot control is absent on a phone that is not A/B.
+    let boot = offered(phone, BOOT);
+
+    // The directory for hardware services, started before any service of the
+    // older kind that registers with it.
+    let any_hidl = keys_kind == Kind::Hidl || credentials_kind == Kind::Hidl || boot.as_ref().is_some_and(|(_, k)| *k == Kind::Hidl);
+    if any_hidl {
         let directory = phone
             .programs
             .iter()
@@ -194,10 +206,17 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
             .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
         start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
     }
-    let ready = |name: String, kind: Kind| match kind {
-        Kind::Aidl => Ready::Service(name),
-        Kind::Hidl => Ready::HardwareService(name),
+
+    let keys = behind(phone, "the key service", &keys_name, |file| (file.contains("keymint") || file.contains("keymaster")) && !file.contains("strongbox"))?;
+    let registers = match keys_kind {
+        Kind::Aidl => {
+            let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
+            besides(phone, keys, &keys_name, with_keys)
+        }
+        Kind::Hidl => Vec::new(),
     };
+    start(&mut out, started(phone, keys, ready(keys_name, keys_kind), registers));
+
     let alone = |_: &Described| false;
     let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper"))?;
     let registers = besides(phone, program, &credentials, alone);
@@ -207,9 +226,11 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         out.extend(weaver(phone)?);
     }
 
-    let program = behind(phone, "the boot control", &boot, |file| file.starts_with(BOOT.0))?;
-    let registers = besides(phone, program, &boot, alone);
-    start(&mut out, started(phone, program, ready(boot, boot_kind), registers));
+    if let Some((boot_name, boot_kind)) = boot {
+        let program = behind(phone, "the boot control", &boot_name, |file| file.starts_with(BOOT.0))?;
+        let registers = besides(phone, program, &boot_name, alone);
+        start(&mut out, started(phone, program, ready(boot_name, boot_kind), registers));
+    }
     Ok(out)
 }
 

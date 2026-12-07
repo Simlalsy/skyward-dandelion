@@ -105,17 +105,74 @@ impl Message {
     /// how the driver finds it. The answer is which address this is, for
     /// the one pointing inside it to name.
     fn address(&mut self, at: u64, length: usize, inside: Option<usize>) -> usize {
+        self.buffer(at, length, inside.map(|i| (i, 0)))
+    }
+
+    /// Pad the values to a boundary of `to` bytes, as a structure or union
+    /// embedded among them requires.
+    pub fn align(&mut self, to: usize) {
+        while !self.data.len().is_multiple_of(to) {
+            self.data.push(0);
+        }
+    }
+
+    /// Append raw bytes among the values: the scalar fields of a structure
+    /// embedded in the call.
+    pub fn raw(&mut self, bytes: &[u8]) {
+        self.data.extend_from_slice(bytes);
+    }
+
+    /// Hold on to bytes the driver will read, and say where they are.
+    pub fn hold(&mut self, bytes: Vec<u8>) -> u64 {
+        self.keep(bytes)
+    }
+
+    /// Register a buffer among the values, optionally nested inside another:
+    /// `parent` names that address and the offset within its buffer where this
+    /// buffer's pointer sits, which the driver rewrites. The answer is which
+    /// address this is.
+    pub fn buffer(&mut self, at: u64, length: usize, parent: Option<(usize, u64)>) -> usize {
         let which = self.addresses.len();
         self.addresses.push(self.data.len() as u64);
         self.data.extend_from_slice(&ADDRESS.to_le_bytes());
-        self.data.extend_from_slice(&inside.map_or(0, |_| INSIDE_ANOTHER).to_le_bytes());
+        self.data.extend_from_slice(&parent.map_or(0, |_| INSIDE_ANOTHER).to_le_bytes());
         self.data.extend_from_slice(&at.to_le_bytes());
         self.data.extend_from_slice(&(length as u64).to_le_bytes());
-        self.data.extend_from_slice(&(inside.unwrap_or(0) as u64).to_le_bytes());
-        // The address inside the frame is the frame's first field.
-        self.data.extend_from_slice(&0u64.to_le_bytes());
+        self.data.extend_from_slice(&(parent.map_or(0, |p| p.0) as u64).to_le_bytes());
+        self.data.extend_from_slice(&parent.map_or(0, |p| p.1).to_le_bytes());
         self.pointed += (length as u64).next_multiple_of(WORD);
         which
+    }
+
+    /// A vector of structures: the frame, the array of structures it points
+    /// at, and any buffers nested inside that array. Each nested buffer is
+    /// named by the offset of its pointer field within the array, its own
+    /// address, and its length; the array already holds those addresses in its
+    /// pointer fields, which the driver rewrites.
+    pub fn struct_vec(&mut self, array: Vec<u8>, count: usize, nested: Vec<(u64, u64, usize)>) {
+        let array_len = array.len();
+        let array_at = self.keep(array);
+        let mut frame = Vec::with_capacity(FRAME_BYTES);
+        frame.extend_from_slice(&array_at.to_le_bytes());
+        frame.extend_from_slice(&(count as u32).to_le_bytes());
+        frame.extend_from_slice(&[0; 4]);
+        let frame_at = self.keep(frame);
+        let frame_idx = self.buffer(frame_at, FRAME_BYTES, None);
+        let array_idx = self.buffer(array_at, array_len, Some((frame_idx, 0)));
+        for (offset, at, length) in nested {
+            self.buffer(at, length, Some((array_idx, offset)));
+        }
+    }
+
+    /// A structure handed over as a buffer of its own, with any buffers nested
+    /// inside it named by the offset of their pointer fields within it.
+    pub fn embedded_struct(&mut self, bytes: Vec<u8>, nested: Vec<(u64, u64, usize)>) {
+        let len = bytes.len();
+        let at = self.keep(bytes);
+        let idx = self.buffer(at, len, None);
+        for (offset, child_at, child_len) in nested {
+            self.buffer(child_at, child_len, Some((idx, offset)));
+        }
     }
 }
 
@@ -161,6 +218,10 @@ impl<'a> Answer<'a> {
         Ok(i32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")))
     }
 
+    pub fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
+    }
+
     /// A truth value: a byte, padded to four as everything is.
     pub fn bool(&mut self) -> Result<bool> {
         Ok(self.take(4)?[0] != 0)
@@ -184,7 +245,7 @@ impl<'a> Answer<'a> {
     }
 
     /// Text the far side wrote as its own value rather than as a frame.
-    fn text(&mut self) -> Result<String> {
+    pub fn text(&mut self) -> Result<String> {
         let units = self.i32()?;
         if units < 0 {
             bail!("text of length {units} was read where some was expected");

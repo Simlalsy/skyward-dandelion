@@ -10,9 +10,28 @@ pub const NAME_BYTES: usize = 16;
 
 /// Let `raw` into the filesystem mounted at `mount`, and give the name the
 /// kernel knows it by. Every file whose directory names that key can be
-/// read from then on.
+/// read from then on. A kernel too old for the filesystem key store (4.19,
+/// FBE v1) takes the key into a session keyring instead, named by a
+/// descriptor worked out from the key itself, as vold does.
 #[cfg(target_os = "android")]
 pub fn add_key(mount: &Path, raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+    match add_key_v2(mount, raw, wrapped) {
+        Ok(name) => Ok(name),
+        Err(e) if unsupported(&e) => add_key_v1(raw, wrapped),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether a refusal means the kernel does not have the newer key store at
+/// all, rather than that the key was turned down.
+#[cfg(target_os = "android")]
+fn unsupported(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| matches!(e.raw_os_error(), Some(libc::ENOTTY | libc::EOPNOTSUPP)))
+}
+
+#[cfg(target_os = "android")]
+fn add_key_v2(mount: &Path, raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
     use std::os::fd::AsRawFd;
     /// The request's fixed part, before the key itself.
     const HEADER_BYTES: usize = 80;
@@ -37,6 +56,70 @@ pub fn add_key(mount: &Path, raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTE
     let mut name = [0u8; NAME_BYTES];
     name.copy_from_slice(&arg[8..8 + NAME_BYTES]);
     Ok(name)
+}
+
+/// The older way (FBE v1), as vold's installKeyLegacy does it: a logon key
+/// in a keyring named "fscrypt" in the session keyring, named by the
+/// descriptor — the first eight bytes of the double SHA-512 of the key —
+/// under each filesystem's prefix. The payload is a struct fscrypt_key, not
+/// the bare key.
+#[cfg(target_os = "android")]
+fn add_key_v1(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+    use sha2::{Digest, Sha512};
+    use std::ffi::CString;
+    // A wrapped key's second half changes each boot, so only the first half
+    // is hashed, as vold does.
+    let hashed = if wrapped { &raw[..raw.len() / 2] } else { raw };
+    let twice = Sha512::digest(Sha512::digest(hashed));
+    let mut descriptor = [0u8; 8];
+    descriptor.copy_from_slice(&twice[..8]);
+
+    // struct fscrypt_key: a mode, the raw key padded to its largest size,
+    // and the size.
+    const MAX_KEY: usize = 64;
+    let mut fs_key = [0u8; 4 + MAX_KEY + 4];
+    fs_key[4..4 + raw.len()].copy_from_slice(raw);
+    fs_key[4 + MAX_KEY..].copy_from_slice(&(raw.len() as u32).to_ne_bytes());
+
+    let ring = fscrypt_keyring()?;
+    let kind = CString::new("logon").expect("no nul");
+    let ref_hex = hex::encode(descriptor);
+    for prefix in ["ext4", "f2fs", "fscrypt"] {
+        let description = CString::new(format!("{prefix}:{ref_hex}")).expect("no nul");
+        let serial = unsafe {
+            libc::syscall(libc::SYS_add_key, kind.as_ptr(), description.as_ptr(), fs_key.as_ptr(), fs_key.len(), ring)
+        };
+        if serial < 0 {
+            return Err(std::io::Error::last_os_error()).with_context(|| format!("let a key into the kernel the older way ({prefix})"));
+        }
+    }
+    let mut name = [0u8; NAME_BYTES];
+    name[..8].copy_from_slice(&descriptor);
+    Ok(name)
+}
+
+/// The keyring the older fscrypt keys go in: one named "fscrypt" in the
+/// session keyring, made where the recovery has none yet.
+#[cfg(target_os = "android")]
+fn fscrypt_keyring() -> Result<libc::c_long> {
+    use std::ffi::CString;
+    const KEY_SPEC_SESSION_KEYRING: libc::c_int = -2;
+    const KEYCTL_SEARCH: libc::c_int = 10;
+    let kind = CString::new("keyring").expect("no nul");
+    let name = CString::new("fscrypt").expect("no nul");
+    let found = unsafe {
+        libc::syscall(libc::SYS_keyctl, KEYCTL_SEARCH, KEY_SPEC_SESSION_KEYRING, kind.as_ptr(), name.as_ptr(), 0)
+    };
+    if found >= 0 {
+        return Ok(found);
+    }
+    let made = unsafe {
+        libc::syscall(libc::SYS_add_key, kind.as_ptr(), name.as_ptr(), std::ptr::null::<u8>(), 0, KEY_SPEC_SESSION_KEYRING)
+    };
+    if made < 0 {
+        return Err(std::io::Error::last_os_error()).context("make the keyring the older fscrypt keys go in");
+    }
+    Ok(made)
 }
 
 /// Whether the names and contents under `dir` read as they are: it is not
@@ -65,6 +148,20 @@ pub fn unlocked(dir: &Path) -> Result<bool> {
         // phone keeps plain may be.
         if matches!(e.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
             return Ok(true);
+        }
+        // A kernel too old for the newer policy query (4.19, FBE v1): read
+        // the older policy. Whether the key is in cannot be queried there,
+        // so an encrypted folder reads as still locked.
+        if matches!(e.raw_os_error(), Some(libc::ENOTTY)) {
+            let mut old = [0u8; 12];
+            if unsafe { libc::ioctl(folder.as_raw_fd(), 0x800c_6615u32 as libc::Ioctl, old.as_mut_ptr()) } != 0 {
+                let e2 = std::io::Error::last_os_error();
+                if matches!(e2.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
+                    return Ok(true);
+                }
+                return Err(e2).with_context(|| format!("read how {} is encrypted", dir.display()));
+            }
+            return Ok(false);
         }
         return Err(e).with_context(|| format!("read how {} is encrypted", dir.display()));
     }
@@ -96,10 +193,14 @@ pub fn hardware_wrapped(mode: &str) -> bool {
 /// the name the kernel works out now.
 pub fn recorded_name(path: &Path) -> Result<[u8; NAME_BYTES]> {
     let raw = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    match <[u8; NAME_BYTES]>::try_from(&raw[..]) {
-        Ok(name) => Ok(name),
-        Err(_) => bail!("{} holds {} bytes, and a key's name is {NAME_BYTES}", path.display(), raw.len()),
+    let mut name = [0u8; NAME_BYTES];
+    match raw.len() {
+        NAME_BYTES => name.copy_from_slice(&raw),
+        // The older way names a key by an eight-byte descriptor.
+        8 => name[..8].copy_from_slice(&raw),
+        n => bail!("{} holds {n} bytes, and a key's name is {NAME_BYTES} or the older 8", path.display()),
     }
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -122,6 +223,11 @@ mod tests {
         assert_eq!(recorded_name(&good).unwrap(), [7u8; NAME_BYTES]);
         let short = dir.join("short");
         std::fs::write(&short, [7u8; 8]).unwrap();
-        assert!(recorded_name(&short).is_err());
+        let mut want = [0u8; NAME_BYTES];
+        want[..8].copy_from_slice(&[7u8; 8]);
+        assert_eq!(recorded_name(&short).unwrap(), want);
+        let wrong = dir.join("wrong");
+        std::fs::write(&wrong, [7u8; 12]).unwrap();
+        assert!(recorded_name(&wrong).is_err());
     }
 }

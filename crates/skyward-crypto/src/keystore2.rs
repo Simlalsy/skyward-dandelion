@@ -24,7 +24,7 @@ pub fn key_blob(database: &Path, alias: &str) -> Result<Vec<u8>> {
              WHERE k.alias = ?1 AND b.subcomponent_type = ?2 ORDER BY b.id DESC LIMIT 1",
         )
         .context("ask the key service's store for a key")?;
-    let mut rows = query.query((alias, KEY_BLOB)).context("ask the key service's store for a key")?;
+    let mut rows = query.query((alias.as_bytes(), KEY_BLOB)).context("ask the key service's store for a key")?;
     let row = rows
         .next()
         .with_context(|| format!("read what {} says about {alias}", database.display()))?

@@ -54,13 +54,26 @@ pub fn entries(text: &str) -> Vec<Entry> {
 /// Every entry of the phone's own table, read from wherever the table is.
 fn table() -> Result<Vec<Entry>> {
     let mut out = Vec::new();
-    for file in FILES {
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("read {file}")),
-        };
-        out.extend(entries(&text));
+    // The table is named for the chipset: fstab.qcom on Qualcomm,
+    // fstab.mt6762 and its kin on MediaTek. Read every one the phone
+    // carries rather than only a Qualcomm's, so a MediaTek phone's data
+    // partition is found as well.
+    for dir in ["/vendor/etc", "/odm/etc"] {
+        let Ok(read_dir) = std::fs::read_dir(dir) else { continue };
+        let mut files: Vec<PathBuf> = read_dir
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("fstab.")))
+            .collect();
+        files.sort();
+        for file in files {
+            let text = match std::fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("read {}", file.display())),
+            };
+            out.extend(entries(&text));
+        }
     }
     Ok(out)
 }

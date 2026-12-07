@@ -84,7 +84,45 @@ const RECOVERY_MANIFEST: &str = "/system/etc/vintf/manifest.xml";
 /// filesystem, does not have.
 ///
 /// `wanted` names the hardware services that will be asked for.
+/// Mount the binder driver's filesystem where its nodes appear. A recovery's
+/// init does not mount it as the installed system's does; the kernel names it
+/// "binderfs" on newer kernels and "binder" on older ones (4.19).
+fn mount_binderfs() -> Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::fs::PermissionsExt;
+    let at = Path::new("/dev/binderfs");
+    if at.join("hwbinder").exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
+    let source = CString::new("binder").expect("no nul");
+    let target = CString::new("/dev/binderfs").expect("no nul");
+    let mut mounted = false;
+    for name in ["binderfs", "binder"] {
+        let kind = CString::new(name).expect("no nul");
+        if unsafe { libc::mount(source.as_ptr(), target.as_ptr(), kind.as_ptr(), 0, std::ptr::null()) } == 0 {
+            mounted = true;
+            break;
+        }
+    }
+    ensure!(mounted, "the binder driver's filesystem mounts as neither binderfs nor binder");
+    for node in ["binder", "hwbinder", "vndbinder"] {
+        let path = at.join(node);
+        if path.exists() {
+            let _ = fs::set_permissions(&path, PermissionsExt::from_mode(0o666));
+            // The programs look for the nodes at /dev/<node>, as the
+            // installed system's init symlinks them.
+            let link = Path::new("/dev").join(node);
+            if link.symlink_metadata().is_err() {
+                let _ = std::os::unix::fs::symlink(&path, &link);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
+    mount_binderfs().context("open the binder driver's filesystem")?;
     // A loader and the lowest libraries are built together and agree
     // between them on how a program's own storage is laid out, so the
     // installed system's programs are loaded by the installed system's
@@ -105,6 +143,12 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
         fs::remove_file(loader).with_context(|| format!("take away {}", loader.display()))?;
     }
     std::os::unix::fs::symlink(&from, loader).with_context(|| format!("point {} at {}", loader.display(), from.display()))?;
+    // The vendor programs ask for /system/bin/linker64 as their interpreter,
+    // which a recovery ramdisk built for 32-bit programs does not carry.
+    let standard = Path::new("/system/bin/linker64");
+    if standard.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(&from, standard).with_context(|| format!("point {} at {}", standard.display(), from.display()))?;
+    }
     let driver = Path::new(HARDWARE_DRIVER);
     if !driver.exists() {
         std::os::unix::fs::symlink(HARDWARE_DRIVER_NODE, driver)

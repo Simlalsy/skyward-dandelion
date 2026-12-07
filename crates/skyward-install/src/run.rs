@@ -471,7 +471,7 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
     if let Some(other) = skyward_systems::install::state()?.system {
         return refused(Refusal::SystemInstalled(other.name));
     }
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let slot = skyward_vab::current_slot()?.unwrap_or(skyward_vab::Slot::None);
     let room = skyward_systems::install::room_now(slot)?;
     let sizes = skyward_systems::install::sizes(contents.least(), room);
     if sizes.is_empty() {
@@ -563,7 +563,7 @@ fn describe(package: &Package) -> String {
 }
 
 fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let slot = skyward_vab::current_slot()?.unwrap_or(skyward_vab::Slot::None);
     if let Err(refusal) = package::check(update, &phone(slot)?) {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
@@ -798,7 +798,7 @@ fn lines(from: impl Read, mut each: impl FnMut(&str) -> io::Result<()>) -> io::R
 /// they are.
 fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Result<Done> {
     let dir = Path::new(skyward_block::BY_NAME);
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let slot = skyward_vab::current_slot()?.unwrap_or(skyward_vab::Slot::None);
     // A super that does not read lists no partition to write into.
     let logical = skyward_vab::slot_names(slot).unwrap_or_else(|e| {
         let _ = kmsg(&format!("install: super lists no logical partitions: {e:#}"));
@@ -940,7 +940,7 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
             Ok(other) => bail!("a script waiting to be agreed to was told {other:?}"),
         }
     }
-    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let slot = skyward_vab::current_slot()?.unwrap_or(skyward_vab::Slot::None);
     extract_script()?;
     shell_at_sbin()?;
     let kept = hold(ctx, slot)?;

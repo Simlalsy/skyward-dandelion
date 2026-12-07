@@ -20,6 +20,9 @@ pub use snapshots::Merge;
 pub enum Slot {
     A,
     B,
+    /// A device with no slots: super holds one set of partitions named without
+    /// a suffix, and its metadata is the first copy.
+    None,
 }
 
 impl Slot {
@@ -27,6 +30,7 @@ impl Slot {
         match self {
             Slot::A => "_a",
             Slot::B => "_b",
+            Slot::None => "",
         }
     }
 
@@ -34,6 +38,7 @@ impl Slot {
         match self {
             Slot::A => "A",
             Slot::B => "B",
+            Slot::None => "",
         }
     }
 
@@ -42,6 +47,7 @@ impl Slot {
         match self {
             Slot::A => 0,
             Slot::B => 1,
+            Slot::None => 0,
         }
     }
 
@@ -49,6 +55,7 @@ impl Slot {
         match self {
             Slot::A => Slot::B,
             Slot::B => Slot::A,
+            Slot::None => Slot::None,
         }
     }
 
@@ -98,6 +105,11 @@ pub enum SnapshotState {
 }
 
 const METADATA: &str = "/metadata";
+
+/// The names builds give the partition that holds /metadata, in the order
+/// they are tried: MediaTek calls it `md_udc`, and the rest of the phone
+/// keeps it in a partition named after the mount point.
+pub(crate) const METADATA_NAMES: [&str; 2] = ["md_udc", "metadata"];
 const OTA_DIR: &str = "/metadata/ota";
 
 /// What libsnapshot keeps in its directory on /metadata: the update's state,

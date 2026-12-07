@@ -41,6 +41,7 @@ impl Kept {
         let (held, image) = match current {
             Slot::A => (a, image_a),
             Slot::B => (b, image_b),
+            Slot::None => (a, image_a),
         };
         Ok(held.skyward.then(|| Kept { dir: dir.to_path_buf(), image, own: held.digest, before: [a, b] }))
     }

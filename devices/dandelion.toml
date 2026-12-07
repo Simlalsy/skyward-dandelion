@@ -1,0 +1,102 @@
+# Redmi 9A (dandelion), MediaTek Helio G25 (MT6762G), A-only, running a ported
+# crDroid 16 (Android 16). The recovery is built on the device's own stock
+# Android 11 recovery image: its kernel, init, adbd, SELinux policy and
+# libraries stay, only the recovery service becomes Skyward.
+
+[device]
+codename = "dandelion"
+brand = "Redmi"
+model = "Redmi 9A"
+ab = false
+soc = { hans = "联发科 Helio G25", hant = "聯發科 Helio G25", en = "MediaTek Helio G25" }
+os_version_prop = "ro.build.display.id"
+
+[display]
+width = 720
+height = 1600
+density = 320
+diagonal = 6.53
+
+# The touchscreen and display drivers are built into the kernel. The vendor
+# partition carries the loadable modules (WLAN gen4m among them); a recovery
+# loads none of them at start, the WLAN page loads its own when asked.
+[modules]
+sources = ["vendor"]
+load = []
+
+# persist is where the secure world keeps the files its key service needs, and
+# the beanpod trusted application reads /mnt/vendor/persist/rpmb to check that
+# a key blob is its own; without the partition mounted every blob comes back
+# refused as invalid.
+[partitions]
+mounted = ["persist"]
+
+# The baseband and EFS partitions a backup takes: MTK's NVRAM holds the IMEI
+# and radio calibration, nvdata/nvcfg the runtime NV, protect_f/protect_s the
+# modem's protected storage, persist the WLAN MAC and sensor calibration.
+[backup]
+efs = ["nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist"]
+
+# logd runs on the installed system's own libraries, so the phone's programs
+# (the beanpod key service among them) have somewhere to write what they log.
+[logd]
+libraries = ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib64/libcap.so"]
+
+# The Microtrust TEE the beanpod keymaster talks to. Its daemon loads the
+# trusted applications (the -r/-t words are their UUIDs, as the phone's own
+# microtrust.rc gives them) and serves the keymaster over /dev/teei_client.
+# It starts before the key service, which retries until the TEE answers.
+[[service]]
+path = "/vendor/bin/teei_daemon"
+args = [
+    "-r", "020b0000000000000000000000000000",
+    "-r", "020f0000000000000000000000000000",
+    "-r", "06090000000000000000000000000000",
+    "-r", "05120000000000000000000000000000",
+    "-r", "40188311faf343488db888ad39496f9a",
+    "-r", "07060000000000000000000000007169",
+    "-r", "4be4f7dc1f2c11e5b5f7727283247c7f",
+    "-r", "9073f03a9618383bb1856eb3f990babd",
+    "-r", "08050000000000000000000000003419",
+    "-r", "5020170115e016302017012521300000",
+    "-r", "0f5eed3c3b5a47afacca69a84bf0efad",
+    "-r", "07407000000000000000000000000000",
+    "-r", "05160000000000000000000000000000",
+    "-r", "91dba524a6e24909acc48abd7163121a",
+    "-r", "08070000000000000000000000008270",
+    "-r", "09080000000000000000000000009381",
+    "-t", "08030000000000000000000000000000",
+    "-t", "85f630e0f0964c5fa2cc268ce04e3da3",
+    "-t", "98fb95bcb4bf42d26473eae48690d7ea",
+    "-t", "7b66512021214487ba710a51d7ea78fe",
+    "-t", "09010000000000000000000000000000",
+]
+libraries = ["/vendor/lib64", "/vendor/lib64/hw"]
+user = "root"
+groups = ["root"]
+
+# The TEE device nodes the keymaster and its daemon open, given the accounts
+# and modes the phone's microtrust.rc gives them.
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/dev/teei_client", "/dev/teei_config", "/dev/tz_vfs", "/dev/rpmb0"]
+
+[[owners]]
+user = "system"
+group = "drmrpc"
+mode = 0o660
+paths = ["/dev/ut_keymaster"]
+
+[[owners]]
+user = "system"
+group = "drmrpc"
+mode = 0o666
+paths = ["/dev/isee_tee0"]
+
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/dev/teei_fp"]

@@ -1,5 +1,5 @@
 use crate::snapshots::{self, Merge, SnapshotStatus, Snapshots};
-use crate::{snapshot_state, MergeStatus, Slot, SnapshotState, METADATA};
+use crate::{snapshot_state, MergeStatus, Slot, SnapshotState, METADATA, METADATA_NAMES};
 use anyhow::{ensure, Context, Result};
 use skyward_block::{devnum, dm, mount, BY_NAME};
 use skyward_lp::{Extent, Metadata, Partition, ATTR_DISABLED};
@@ -114,7 +114,20 @@ fn ensure_no_snapshot() -> Result<()> {
 pub fn mount_partitions(slot: Slot) -> Result<Mounts> {
     let metadata = Path::new(METADATA);
     if !mount::is_mount_point(metadata)? {
-        mount::mount_ro(&Path::new(BY_NAME).join("metadata"), metadata)?;
+        // A device with no formatted /metadata (A-only, no metadata
+        // encryption) still maps super; its update state reads as unknown
+        // and no snapshot is taken.
+        //
+        // The partition that holds /metadata is not always named after it:
+        // MediaTek builds keep it in `md_udc` and leave a `metadata`
+        // partition holding nothing fstab mounts, so every name these builds
+        // give it is tried, and the last name a phone without either leaves
+        // the mount as it was.
+        for name in METADATA_NAMES {
+            if mount::mount_ro(&Path::new(BY_NAME).join(name), metadata).is_ok() {
+                break;
+            }
+        }
     }
     let super_dev = super_device();
     let md = skyward_lp::read(&super_dev, slot.number())?;
@@ -491,8 +504,10 @@ pub fn unmount_partitions(slot: Slot) -> Result<()> {
         unmap(&p.name, &mount_point(base(p, slot)))?;
     }
     let metadata = Path::new(METADATA);
-    let metadata_dev = devnum(Path::new(BY_NAME).join("metadata"))?;
-    if mount::visible(metadata)?.is_some_and(|v| v.device == metadata_dev) {
+    let metadata_dev = METADATA_NAMES.iter().find_map(|name| devnum(Path::new(BY_NAME).join(name)).ok());
+    if let Some(dev) = metadata_dev
+        && mount::visible(metadata)?.is_some_and(|v| v.device == dev)
+    {
         mount::umount(metadata)?;
     }
     Ok(())

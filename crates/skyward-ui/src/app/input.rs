@@ -5,9 +5,16 @@ use super::*;
 
 impl App {
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
-        // A finger on the dark panel lights nothing, as on the phone's own
-        // system, where the power key lights it.
+        // A finger landing on the dark panel lights it, and does only that:
+        // what the phone's own system leaves to its power key a recovery
+        // leaves to whichever the user reaches for first. The lift that
+        // follows is taken as waking too, so the finger that lit the panel
+        // presses nothing.
         if !self.display_on {
+            if matches!(ev, Touch::Down(..)) {
+                self.wake(now);
+                self.drag = Drag::Waking;
+            }
             return Vec::new();
         }
         // A finger on the charging screen sends it away for the page, and

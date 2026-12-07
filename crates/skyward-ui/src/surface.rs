@@ -916,3 +916,346 @@ pub mod kms {
         }
     }
 }
+
+/// Direct scanout through the legacy framebuffer, for devices whose kernel
+/// has no DRM/KMS display (MediaTek's mtkfb on the Helio G25, where card0 is
+/// the GPU). The framebuffer is mapped, written as tightly packed rows in the
+/// panel's pixel order, and panned onto the screen.
+#[cfg(target_os = "android")]
+pub mod fb {
+    use crate::canvas::Canvas;
+    use crate::surface::Surface;
+    use anyhow::{anyhow, Context, Result};
+    use std::fs::{File, OpenOptions};
+    use std::os::unix::io::AsRawFd;
+
+    const FBIOGET_VSCREENINFO: libc::Ioctl = 0x4600;
+    const FBIOGET_FSCREENINFO: libc::Ioctl = 0x4602;
+    const FBIOPAN_DISPLAY: libc::Ioctl = 0x4606;
+    const FBIOBLANK: libc::Ioctl = 0x4611;
+    const FB_BLANK_UNBLANK: libc::c_int = 0;
+    const FB_BLANK_POWERDOWN: libc::c_int = 4;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Bitfield {
+        offset: u32,
+        length: u32,
+        msb_right: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct VarScreeninfo {
+        xres: u32,
+        yres: u32,
+        xres_virtual: u32,
+        yres_virtual: u32,
+        xoffset: u32,
+        yoffset: u32,
+        bits_per_pixel: u32,
+        grayscale: u32,
+        red: Bitfield,
+        green: Bitfield,
+        blue: Bitfield,
+        transp: Bitfield,
+        nonstd: u32,
+        activate: u32,
+        height: u32,
+        width: u32,
+        accel_flags: u32,
+        pixclock: u32,
+        left_margin: u32,
+        right_margin: u32,
+        upper_margin: u32,
+        lower_margin: u32,
+        hsync_len: u32,
+        vsync_len: u32,
+        sync: u32,
+        vmode: u32,
+        rotate: u32,
+        colorspace: u32,
+        reserved: [u32; 4],
+    }
+
+    #[repr(C)]
+    struct FixScreeninfo {
+        id: [u8; 16],
+        smem_start: usize,
+        smem_len: u32,
+        ty: u32,
+        type_aux: u32,
+        visual: u32,
+        xpanstep: u16,
+        ypanstep: u16,
+        ywrapstep: u16,
+        line_length: u32,
+        mmio_start: usize,
+        mmio_len: u32,
+        accel: u32,
+        capabilities: u16,
+        reserved: [u16; 2],
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Power {
+        On,
+        Off,
+    }
+
+    pub struct FbSurface {
+        file: File,
+        map: *mut u8,
+        len: usize,
+        w: u32,
+        h: u32,
+        pitch: usize,
+        bgra: bool,
+        var: VarScreeninfo,
+        power: Power,
+        summary: String,
+    }
+
+    impl FbSurface {
+        pub fn open(path: &str) -> Result<Self> {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .with_context(|| format!("open {path}"))?;
+            let fd = file.as_raw_fd();
+            let mut var: VarScreeninfo = unsafe { std::mem::zeroed() };
+            if unsafe { libc::ioctl(fd, FBIOGET_VSCREENINFO, &mut var) } < 0 {
+                return Err(std::io::Error::last_os_error()).context("FBIOGET_VSCREENINFO");
+            }
+            let mut fix: FixScreeninfo = unsafe { std::mem::zeroed() };
+            if unsafe { libc::ioctl(fd, FBIOGET_FSCREENINFO, &mut fix) } < 0 {
+                return Err(std::io::Error::last_os_error()).context("FBIOGET_FSCREENINFO");
+            }
+            if var.bits_per_pixel != 32 {
+                return Err(anyhow!("framebuffer is {} bits per pixel, not 32", var.bits_per_pixel));
+            }
+            let (w, h) = (var.xres, var.yres);
+            if w == 0 || h == 0 {
+                return Err(anyhow!("framebuffer reports a {}x{} screen", w, h));
+            }
+            let pitch = fix.line_length as usize;
+            let len = (fix.smem_len as usize).max(pitch * var.yres_virtual as usize);
+            let map = unsafe {
+                libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0)
+            };
+            if map == libc::MAP_FAILED {
+                return Err(std::io::Error::last_os_error()).context("mmap the framebuffer");
+            }
+            // The canvas holds RGBA bytes; a panel whose red sits above its
+            // blue takes them swapped.
+            let bgra = var.red.offset > var.blue.offset;
+            let id = String::from_utf8_lossy(&fix.id).trim_end_matches('\0').to_string();
+            let summary = format!("fbdev {id} {w}x{h} 32bpp {}", if bgra { "BGRA" } else { "RGBA" });
+            let mut s = FbSurface {
+                file,
+                map: map as *mut u8,
+                len,
+                w,
+                h,
+                pitch,
+                bgra,
+                var,
+                power: Power::Off,
+                summary,
+            };
+            s.blank(FB_BLANK_UNBLANK)?;
+            s.power = Power::On;
+            Ok(s)
+        }
+
+        fn blank(&self, mode: libc::c_int) -> Result<()> {
+            if unsafe { libc::ioctl(self.file.as_raw_fd(), FBIOBLANK, mode as libc::c_ulong) } < 0 {
+                return Err(std::io::Error::last_os_error()).context("FBIOBLANK");
+            }
+            Ok(())
+        }
+
+        fn pan(&mut self) -> Result<()> {
+            self.var.xoffset = 0;
+            self.var.yoffset = 0;
+            if unsafe { libc::ioctl(self.file.as_raw_fd(), FBIOPAN_DISPLAY, &self.var) } < 0 {
+                return Err(std::io::Error::last_os_error()).context("FBIOPAN_DISPLAY");
+            }
+            Ok(())
+        }
+
+        pub fn describe(&self) -> &str {
+            &self.summary
+        }
+
+        pub fn is_on(&self) -> bool {
+            self.power == Power::On
+        }
+
+        pub fn is_off(&self) -> bool {
+            self.power == Power::Off
+        }
+
+        /// The framebuffer has no low-power rest; the panel turns off.
+        pub fn rest(&mut self) -> Result<()> {
+            self.turn_off()
+        }
+
+        pub fn turn_off(&mut self) -> Result<()> {
+            if self.power == Power::Off {
+                return Ok(());
+            }
+            self.blank(FB_BLANK_POWERDOWN)?;
+            self.power = Power::Off;
+            Ok(())
+        }
+
+        /// The framebuffer runs at the panel's one rate; there is nothing to
+        /// switch to.
+        pub fn speed_up(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for FbSurface {
+        fn drop(&mut self) {
+            unsafe { libc::munmap(self.map.cast(), self.len) };
+        }
+    }
+
+    impl Surface for FbSurface {
+        fn size(&self) -> (u32, u32) {
+            (self.w, self.h)
+        }
+
+        fn present(&mut self, canvas: &Canvas) -> Result<()> {
+            if (canvas.w, canvas.h) != (self.w, self.h) {
+                return Err(anyhow!("canvas {}x{} does not match the display {}x{}", canvas.w, canvas.h, self.w, self.h));
+            }
+            if self.power != Power::On {
+                self.blank(FB_BLANK_UNBLANK)?;
+                self.power = Power::On;
+            }
+            let row = self.w as usize * 4;
+            let dst = unsafe { std::slice::from_raw_parts_mut(self.map, self.len) };
+            for y in 0..self.h as usize {
+                let src = &canvas.data[y * row..(y + 1) * row];
+                let out = &mut dst[y * self.pitch..y * self.pitch + row];
+                if self.bgra {
+                    for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                        *o = [s[2], s[1], s[0], s[3]];
+                    }
+                } else {
+                    out.copy_from_slice(src);
+                }
+            }
+            self.pan()?;
+            Ok(())
+        }
+
+        fn settle(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+}
+
+/// The device's display: a DRM/KMS panel where the kernel drives one,
+/// otherwise the legacy framebuffer. Chosen when opened, so the same UI runs
+/// on both kinds of device.
+#[cfg(target_os = "android")]
+pub enum Display {
+    Kms(kms::KmsSurface),
+    Fb(fb::FbSurface),
+}
+
+#[cfg(target_os = "android")]
+impl Display {
+    pub fn open() -> Result<Self> {
+        match kms::KmsSurface::open("/dev/dri/card0") {
+            Ok(k) => Ok(Display::Kms(k)),
+            Err(kms_err) => match fb::FbSurface::open("/dev/graphics/fb0") {
+                Ok(f) => Ok(Display::Fb(f)),
+                Err(fb_err) => Err(anyhow::anyhow!("no display: KMS: {kms_err:#}; framebuffer: {fb_err:#}")),
+            },
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Display::Kms(k) => k.size(),
+            Display::Fb(f) => f.size(),
+        }
+    }
+
+    pub fn present(&mut self, canvas: &Canvas) -> Result<()> {
+        match self {
+            Display::Kms(k) => k.present(canvas),
+            Display::Fb(f) => f.present(canvas),
+        }
+    }
+
+    pub fn settle(&mut self) -> Result<()> {
+        match self {
+            Display::Kms(k) => k.settle(),
+            Display::Fb(f) => f.settle(),
+        }
+    }
+
+    pub fn describe(&self) -> &str {
+        match self {
+            Display::Kms(k) => k.describe(),
+            Display::Fb(f) => f.describe(),
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        match self {
+            Display::Kms(k) => k.is_on(),
+            Display::Fb(f) => f.is_on(),
+        }
+    }
+
+    pub fn is_off(&self) -> bool {
+        match self {
+            Display::Kms(k) => k.is_off(),
+            Display::Fb(f) => f.is_off(),
+        }
+    }
+
+    pub fn rest(&mut self) -> Result<()> {
+        match self {
+            Display::Kms(k) => k.rest(),
+            Display::Fb(f) => f.rest(),
+        }
+    }
+
+    pub fn turn_off(&mut self) -> Result<()> {
+        match self {
+            Display::Kms(k) => k.turn_off(),
+            Display::Fb(f) => f.turn_off(),
+        }
+    }
+
+    pub fn speed_up(&mut self) -> Result<()> {
+        match self {
+            Display::Kms(k) => k.speed_up(),
+            Display::Fb(f) => f.speed_up(),
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Surface for Display {
+    fn size(&self) -> (u32, u32) {
+        Display::size(self)
+    }
+
+    fn present(&mut self, canvas: &Canvas) -> Result<()> {
+        Display::present(self, canvas)
+    }
+
+    fn settle(&mut self) -> Result<()> {
+        Display::settle(self)
+    }
+}

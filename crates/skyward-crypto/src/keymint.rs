@@ -121,16 +121,16 @@ pub struct Hardware {
 }
 
 /// The phone's key service, as this program talks to it.
-pub struct KeyMint<'a> {
+pub struct Aidl<'a> {
     device: Handle<'a>,
 }
 
-impl<'a> KeyMint<'a> {
+impl<'a> Aidl<'a> {
     /// Reach the running key service, or say that none is.
-    pub fn open(binder: &'a Binder) -> Result<KeyMint<'a>> {
+    pub fn open(binder: &'a Binder) -> Result<Aidl<'a>> {
         let device = service::find(binder, SERVICE)?
             .with_context(|| format!("{SERVICE} is not running; the phone's key service has to be started first"))?;
-        Ok(KeyMint { device })
+        Ok(Aidl { device })
     }
 
     pub fn hardware(&self) -> Result<Hardware> {
@@ -335,5 +335,66 @@ impl<'a> KeyMint<'a> {
     pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
         let operation = self.begin(key_blob, app_id, &[0; NONCE_BYTES], None)?;
         self.abort(&operation)
+    }
+}
+
+/// The phone's key service, whichever kind it serves: the newer KeyMint
+/// through the service directory, or the older keymaster@4.0 through the
+/// hardware driver. The rest of the program talks to it the same way either
+/// way.
+pub enum KeyMint<'a> {
+    Aidl(Aidl<'a>),
+    Hidl(crate::keymaster::Keymaster<'a>),
+}
+
+impl<'a> KeyMint<'a> {
+    /// Reach the running key service: the newer kind where the phone
+    /// describes one, the older kind otherwise.
+    pub fn open(binder: &'a Binder, hardware: &'a Binder) -> Result<KeyMint<'a>> {
+        // A phone whose key service is of the older kind has no newer service
+        // directory running at all, so asking it fails outright rather than
+        // answering that the service is absent; either way, try the older kind.
+        if let Ok(Some(device)) = service::find(binder, SERVICE) {
+            return Ok(KeyMint::Aidl(Aidl { device }));
+        }
+        Ok(KeyMint::Hidl(crate::keymaster::Keymaster::open(hardware)?))
+    }
+
+    pub fn hardware(&self) -> Result<Hardware> {
+        match self {
+            KeyMint::Aidl(k) => k.hardware(),
+            KeyMint::Hidl(k) => {
+                let h = k.hardware()?;
+                Ok(Hardware { version: h.version, security_level: h.security_level, name: h.name, author: h.author })
+            }
+        }
+    }
+
+    pub fn ephemeral_storage_key(&self, key: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            KeyMint::Aidl(k) => k.ephemeral_storage_key(key),
+            KeyMint::Hidl(k) => k.ephemeral_storage_key(key),
+        }
+    }
+
+    pub fn authorizations(&self, key_blob: &[u8], app_id: &[u8]) -> Result<Vec<(i32, i64)>> {
+        match self {
+            KeyMint::Aidl(k) => k.authorizations(key_blob, app_id),
+            KeyMint::Hidl(k) => k.authorizations(key_blob, app_id),
+        }
+    }
+
+    pub fn gcm_decrypt(&self, key_blob: &[u8], app_id: &[u8], nonce: &[u8], body: &[u8], note: Option<&Token>) -> Result<Vec<u8>> {
+        match self {
+            KeyMint::Aidl(k) => k.gcm_decrypt(key_blob, app_id, nonce, body, note),
+            KeyMint::Hidl(k) => k.gcm_decrypt(key_blob, app_id, nonce, body, note),
+        }
+    }
+
+    pub fn usable(&self, key_blob: &[u8], app_id: &[u8]) -> Result<()> {
+        match self {
+            KeyMint::Aidl(k) => k.usable(key_blob, app_id),
+            KeyMint::Hidl(k) => k.usable(key_blob, app_id),
+        }
     }
 }

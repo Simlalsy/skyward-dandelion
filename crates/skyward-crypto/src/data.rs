@@ -160,13 +160,21 @@ pub fn reach_unmounted(keys: Option<&KeyMint>) -> Result<Reached> {
     reach(keys, &table()?)
 }
 
-/// Show the owner's shared storage at /sdcard; shown already, it stays.
+/// Show the owner's shared storage at /sdcard; shown already, it stays. A
+/// partition made afresh holds none of it yet, the phone making it on its
+/// first start from the partition, so it is made here: without it /sdcard
+/// names nothing, and what is written through it lands on the recovery's own
+/// memory instead of on the partition the user meant.
 fn show_owner_storage() -> Result<()> {
     let at = Path::new(SDCARD);
     if mount::is_mount_point(at)? {
         return Ok(());
     }
-    mount::bind(&Path::new(SHARED_STORAGE).join(OWNER.to_string()), at)
+    let dir = Path::new(SHARED_STORAGE).join(OWNER.to_string());
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+    }
+    mount::bind(&dir, at)
 }
 
 /// Close what opening the partition opened, where the recovery opened it:
@@ -223,9 +231,15 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     // once the system has made it, which it has not on a partition made
     // afresh that the phone has not started from yet.
     if !encryption::files(&entries) {
-        if Path::new(SHARED_STORAGE).join(OWNER.to_string()).is_dir() {
-            show_owner_storage()?;
-        }
+        show_owner_storage()?;
+        return Ok(Opening { mounted, closed: Vec::new() });
+    }
+    // A partition made afresh holds no mode for the files the phone's table
+    // says it encrypts: the phone writes that when it first starts from the
+    // partition and encrypts it then. Until it does, every name and every
+    // file reads as it is, as on a phone whose table encrypts nothing.
+    if !Path::new(FILE_MODE).exists() {
+        show_owner_storage()?;
         return Ok(Opening { mounted, closed: Vec::new() });
     }
     let service = key_service(keys)?;

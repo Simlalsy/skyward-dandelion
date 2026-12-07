@@ -23,9 +23,14 @@ const WIPE_PACKAGE: Range<u64> = 16 * 1024..32 * 1024;
 /// two Android's own recovery formats it as.
 pub const REFORMATS: [&str; 2] = ["ext4", "f2fs"];
 
-/// The misc partition, shared by the bootloader, Android and recovery.
+/// The misc partition, shared by the bootloader, Android and recovery. It is
+/// not always named after what it holds: MediaTek builds keep it in `para`
+/// and point the phone's table's /misc at it, so each name the builds in use
+/// give it is tried, the one the phone keeps it under being the one given.
 pub fn misc() -> PathBuf {
-    Path::new(skyward_block::BY_NAME).join("misc")
+    const NAMES: [&str; 2] = ["misc", "para"];
+    let by_name = Path::new(skyward_block::BY_NAME);
+    NAMES.iter().map(|name| by_name.join(name)).find(|path| path.exists()).unwrap_or_else(|| by_name.join(NAMES[0]))
 }
 
 /// What the bootloader control block asks for: the command the bootloader
@@ -301,16 +306,26 @@ fn text(field: &[u8]) -> Result<&str> {
 
 pub fn read(misc: &Path) -> Result<Bcb> {
     let mut raw = [0u8; SIZE];
-    File::open(misc)
-        .and_then(|f| f.read_exact_at(&mut raw, 0))
-        .with_context(|| format!("read {}", misc.display()))?;
+    match File::open(misc) {
+        Ok(f) => {
+            f.read_exact_at(&mut raw, 0).with_context(|| format!("read {}", misc.display()))?;
+        }
+        // A device with no misc partition (A-only) leaves no bootloader
+        // message; the recovery comes up to its own pages.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("read {}", misc.display())),
+    }
     Bcb::parse(&raw)
 }
 
 /// Zero the bootloader message so the next boot follows its reboot reason
 /// instead of a pending command.
 pub fn clear(misc: &Path) -> Result<()> {
-    let f = OpenOptions::new().write(true).open(misc).with_context(|| format!("open {}", misc.display()))?;
+    let f = match OpenOptions::new().write(true).open(misc) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("open {}", misc.display())),
+    };
     f.write_all_at(&[0u8; SIZE], 0).with_context(|| format!("write {}", misc.display()))?;
     f.sync_all().with_context(|| format!("sync {}", misc.display()))
 }
@@ -343,7 +358,12 @@ pub fn wipe_package(misc: &Path, size: u64) -> Result<Vec<u8>> {
 /// is asked to keep it: the bootloader then turns on no tagging it was
 /// asked for before.
 pub fn forget_memtag_mode(misc: &Path) -> Result<()> {
-    let f = OpenOptions::new().write(true).open(misc).with_context(|| format!("open {}", misc.display()))?;
+    let f = match OpenOptions::new().write(true).open(misc) {
+        Ok(f) => f,
+        // A phone with no misc partition has no message left to forget.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("open {}", misc.display())),
+    };
     let empty = [0u8; (MEMTAG_MESSAGE.end - MEMTAG_MESSAGE.start) as usize];
     f.write_all_at(&empty, MEMTAG_MESSAGE.start).with_context(|| format!("write {}", misc.display()))?;
     f.sync_all().with_context(|| format!("sync {}", misc.display()))
