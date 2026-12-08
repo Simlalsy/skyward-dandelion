@@ -225,6 +225,11 @@ enum Cmd {
 }
 
 fn main() -> Result<()> {
+    // The keyring the older fscrypt keys go in is made here, while there is
+    // only one thread, so that every thread started later shares it: one made
+    // by a worker stays in that worker and the pages read scrambled names.
+    #[cfg(target_os = "android")]
+    skyward_crypto::fscrypt::prepare()?;
     // init starts the recovery service by path with no arguments.
     let started_as = std::env::args_os().next().unwrap_or_default();
     let name = Path::new(&started_as).file_name().unwrap_or_default();

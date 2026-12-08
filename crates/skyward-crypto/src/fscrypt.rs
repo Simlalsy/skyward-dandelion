@@ -137,6 +137,14 @@ fn add_key_v1(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
 
 /// The keyring the older fscrypt keys go in: one named "fscrypt" in the
 /// session keyring, made where the recovery has none yet.
+/// Makes the keyring the older keys go in while there is but one thread: a
+/// keyring made later lives in the credentials of the thread that made it, and
+/// every other thread still reads the names the disk keeps.
+#[cfg(target_os = "android")]
+pub fn prepare() -> Result<()> {
+    fscrypt_keyring().map(|_| ())
+}
+
 #[cfg(target_os = "android")]
 fn fscrypt_keyring() -> Result<libc::c_long> {
     use std::ffi::CString;
