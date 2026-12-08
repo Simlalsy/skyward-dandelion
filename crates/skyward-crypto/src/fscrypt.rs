@@ -191,7 +191,7 @@ pub fn unlocked(dir: &Path) -> Result<bool> {
         // so an encrypted folder reads as still locked.
         if matches!(e.raw_os_error(), Some(libc::ENOTTY)) {
             let mut old = [0u8; 12];
-            if unsafe { libc::ioctl(folder.as_raw_fd(), 0x800c_6615u32 as libc::Ioctl, old.as_mut_ptr()) } != 0 {
+            if unsafe { libc::ioctl(folder.as_raw_fd(), 0x400c_6615u32 as libc::Ioctl, old.as_mut_ptr()) } != 0 {
                 let e2 = std::io::Error::last_os_error();
                 if matches!(e2.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
                     return Ok(true);
