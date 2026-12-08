@@ -770,3 +770,21 @@ media=Android        ← /data/media/0 的第一个条目是真实的 "Android"
 - **B. `/sdcard` 的挂载不是 `/data/media/0` 的 bind**：`mount` 显示的是块设备本身，需确认实际 bind 源。验证：比对 `/sdcard` 与 `/data/media/0` 的 inode（`stat` 的 st_dev/st_ino）。
 
 在定案前**不要**下「解密成功」或「解密失败」的结论——目前的证据两边都不支持。
+
+### 关键数据：同一时刻，`/data/media/0` 明文、`/sdcard` 0 项（2026-12-08 19:45）
+
+解密跑完后，在**同一函数里**同时读两个路径：
+
+```
+media  = 5 entries, first: Android | .picker_transcoded | .transforms | Download | Music
+sdcard = 0 entries, first:
+```
+
+`/data` 已挂载，CE 密钥已装（上面 media 那行是明文名），但 **`/sdcard` 此刻是空目录**——因为它要等 `show_owner_storage()` 把 `/data/media/0` bind 过去，而那一步发生在 `install()` **之后**。
+
+这解释了一部分现象，但**还解释不了**用户照片里的「乱码名」：空目录应该显示为空，不会是乱码。所以还有第二条线索要查。
+
+### 下一步（按优先级）
+1. 查 `read_folder()`（`crates/skyward/src/ui.rs:933` 附近）在页面构建时读的是哪个路径，以及选择器页面是否缓存了构建时的条目；
+2. 用户照片里的乱码名，很可能是**解密之前**构建的列表（当时 `/data` 还锁着），页面没有重建；
+3. 修法方向：解密成功后让列表页失效重建；同时把 `show_owner_storage()` 提到 `install()` 之前，避免出现「已装键但 `/sdcard` 还是空」的中间态。
