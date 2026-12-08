@@ -852,3 +852,8 @@ listed /sdcard: 15 rows, first ["Android", ".picker_transcoded"]            ← 
 UI 线程列到的就是磁盘加密名，即使数据分区已解锁；而 worker 线程读同一路径是明文。根源：`install_session_keyring_to_cred()` 只写**调用者线程**的凭据，`fscrypt_keyring()` 由解密 worker 创建时，该 keyring 只属于那个线程。
 
 **修复（提交 8a42118）**：`main()` 开头（尚无任何线程）调用 `skyward_crypto::fscrypt::prepare()` 先建好 session keyring 与其中的 "fscrypt" keyring，之后所有线程共享。实机验证：选择器显示 `Android`、`.picker_transcoded` 等真实名字，15 行。
+### MTP 实测通过（2026-12-08 20:39）
+
+用户在 Windows 资源管理器打开「此电脑 → Redmi 9A → 内部存储设备」，看到的是真实目录：`.picker_transcoded / .transforms / Alarms / Android / Audiobooks / DCIM / Documents / Download / Movies / Music / Notifications / Pictures / Podcasts / Recordings / Ringtones`。
+
+服务端日志同一时刻出现 `mtp: the computer cancelled 0x100c`（上一次枚举的收尾），说明 MTP 在 /data 解锁后正常提供内部存储。`Ui::offer_storage()`（`crates/skyward/src/ui.rs:2498`）按 `data.storage_open()` 重新 offer，这条链路有效。
