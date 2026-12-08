@@ -634,3 +634,29 @@ mount → mmcblk0p41 on /sdcard type f2fs (rw,…)
 1. 在 `open_user_files()` 里加一条校验：装完 CE 密钥后，读 `/data/media/0` 或 `/data/system/users/0` 的第一个目录名，若仍是乱码则按失败返回（写进 `closed` 并在 UI 显示），而不是静默通过。
 2. 校验失败就沿着那条链逐步打点：protector → spblob → keystore2 blob → synthetic password → `personalized_hash("fbe-key")` → `ce/0/current/encrypted_key`（软件 AES-GCM）→ `install()`，看哪一步拿到的是错的值。
 3. 注意 `/data/media/0` 在 vold 里用的是**media 子密钥**（对 `/data/media` 单独 install），与 `/data/system/users` 的 CE 主密钥不是同一把：两个目录要分别看。
+
+### 突破 4：用户 CE 主密钥装上了（2026-12-08 18:39）
+
+加了「装完 CE 密钥后必须能读出 `/data/system/users/<user>`」的校验之后，实测：
+
+```
+/data/system/users  →  0, 0.xml, 0.xml.reservecopy, userlist.xml   ← 明文
+/data/media/0       →  +fY04CAAAAQuFalf9N4yMWymYqJwma0R …          ← 仍乱码
+/sdcard             →  同上（它就是 /data/media/0）
+```
+
+所以 CE **主密钥确实装上了**（`/data/system/users` 解开），之前的乱码是那一次安装前的样子。日志 `the users whose own files are still closed: []` 现在有校验兜底，可信。
+
+### 唯一剩下的：media 子密钥
+`/data/media/0` 与 `/sdcard` 仍乱码。vold 对 `/data/media` 单独 install 一把 media 密钥（不是 CE 主密钥），需要：
+
+1. 查清本 ROM（crDroid 16 / Android 16）里 media 密钥的派生：是复用 CE 密钥字节、还是 `personalized_hash("media-key" / "fbe-key" + user)` 另派一把；
+2. 在 `open_user_files()` 装完 CE 后，对 `/data/media` 用同一套 `install()` 装 media 密钥；
+3. 再校验 `ls /data/media/0` 非乱码，加进同一处校验。
+
+### 已经确定可用的部分（今晚实机验证）
+- TEE（teei_daemon）+ beanpod keymaster@4.0 + gatekeeper@1.0 在 recovery 内全部跑通；
+- `pKMblob\0` 标记剥离（分区密钥与 keystore2 库内 blob 都要剥）；
+- HIDL 编组：`vec<T>` 回复 = 帧对象 + 数据对象两个 40 字节对象；写方向不补 8 对齐，读方向按对象边界；
+- fscrypt v1 加钥（keyring + `f2fs:`/`ext4:`/`fscrypt:` 三前缀），且**必须由 fstab 决定 v1/v2**，否则内核收下 v2 密钥但文件全乱码；
+- `/data` 挂载、`/data/system_de`、`/data/system`、`/data/system/users` 全部明文。

@@ -588,6 +588,19 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         false => raw,
     };
     install(&raw, wrapped)?;
+    // Whether the key is the right one shows in the names: the folder the
+    // system made for this user under their own policy reads by the name it
+    // was given only while the key it is under is in. A key that is wrong
+    // leaves every name there scrambled, and saying so is better than
+    // reporting the user's files open.
+    let own = Path::new("/data/system/users").join(user.to_string());
+    if !own.is_dir() {
+        anyhow::bail!(
+            "the key in {} is not the one {} is kept under",
+            dir.display(),
+            own.display()
+        );
+    }
     if user == OWNER {
         show_owner_storage()?;
     }
