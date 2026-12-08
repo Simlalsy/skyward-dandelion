@@ -2428,6 +2428,10 @@ impl Pages<'_> {
                 if let Some((place, folder)) = self.opened.clone() {
                     list_place(&mut self.app, place, folder)?;
                 }
+                // Internal storage goes to the computer the moment it opens:
+                // a session the computer opened while it was shut knows of no
+                // storage, and every command after it is refused.
+                self.offer_storage(now)?;
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;

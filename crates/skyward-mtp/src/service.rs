@@ -302,6 +302,8 @@ fn answer(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, cmd: &Command)
     if let Some(why) = &reply.why {
         kmsg(&format!("mtp: {:#06x} answered {:#06x}: {why}", cmd.code, reply.code)).map_err(|e| Halt::Failed(io::Error::other(e)))?;
     }
+    kmsg(&format!("mtp: {:#06x} -> {:#06x} with {} params", cmd.code, reply.code, reply.params.len()))
+        .map_err(|e| Halt::Failed(io::Error::other(e)))?;
     if cmd.code == op::OPEN_SESSION && reply.code == response::OK {
         kmsg("mtp: the computer opened a session").map_err(|e| Halt::Failed(io::Error::other(e)))?;
     }
