@@ -754,3 +754,19 @@ media=Android        ← /data/media/0 的第一个条目是真实的 "Android"
 - **不要用 `adb shell ls` 判断解密是否成功**：键在装机进程的 session keyring 里，shell 看不到。要判断就让程序自己读一个已知目录（如 `/data/media/0` 里应看到 `Android`）。
 - user keyring（`-4`）在这台机器的 recovery 里会被内核拒绝（EACCES），只能用 session keyring（`-2`）。
 - `/data/media/0` 用的就是**用户 CE 密钥本身**，不需要另派生（已验证 `sha512(sha512(ce))[:8] == 41d4808e2ff92744`）。
+
+### 仍未定案：文件选择器里显示乱码名（2026-12-08 19:36）
+
+三份证据互相矛盾，如实记录：
+
+1. **装键进程自己读 `/data/media/0`**（`first_name()`，写在 `/skyward/run/ce.key`）：`Android | .picker_transcoded | .transforms | Download | Music` —— 明文；
+2. **用户实拍的「选择文件」页面**（`/sdcard`）：`+fY04CAAAA…`、`0PTwSDAAAA…` 等 —— 乱码；
+3. **`mount` 输出**：`/dev/block/mmcblk0p41 on /sdcard type f2fs (rw,…)`，与 `/data` 同一分区。
+
+也就是说：**同一进程、同一分区，`/data/media/0` 是明文，而选择器显示的 `/sdcard` 列表是乱码。**
+
+两个待验证的假设（下一步各一次实验即可定案）：
+- **A. 列表是缓存**：选择器在解密之前（启动扫描或上次浏览）缓存了目录项，之后没有失效。验证：解密后在同一进程里 `read_dir("/sdcard")`，若为明文即为缓存问题，修法是在解锁成功后清空列表缓存。
+- **B. `/sdcard` 的挂载不是 `/data/media/0` 的 bind**：`mount` 显示的是块设备本身，需确认实际 bind 源。验证：比对 `/sdcard` 与 `/data/media/0` 的 inode（`stat` 的 st_dev/st_ino）。
+
+在定案前**不要**下「解密成功」或「解密失败」的结论——目前的证据两边都不支持。

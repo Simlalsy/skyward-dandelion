@@ -531,11 +531,14 @@ const TAG_BYTES: usize = 16;
 /// as it was given says the key the folder is under is in for this program.
 fn first_name(dir: &str) -> String {
     match std::fs::read_dir(dir) {
-        Ok(mut entries) => match entries.next() {
-            Some(Ok(entry)) => entry.file_name().to_string_lossy().into_owned(),
-            Some(Err(e)) => format!("error: {e}"),
-            None => "empty".to_string(),
-        },
+        Ok(entries) => {
+            let names: Vec<String> = entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .take(5)
+                .collect();
+            format!("{} entries, first: {}", names.len(), names.join(" | "))
+        }
         Err(e) => format!("failed: {e}"),
     }
 }
