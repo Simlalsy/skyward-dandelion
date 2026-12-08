@@ -946,6 +946,7 @@ impl Port {
                 break n;
             }
         };
+        let _ = skyward_sys::kmsg(&format!("mtp: a data phase began with {first} bytes: {:02x?}", &bufs[0][..first.min(16)]));
         let Some(header) = Header::read(&bufs[0][..first]).filter(|h| h.kind == container::DATA) else {
             // What came is no data phase: the transaction is given up.
             self.halt();
