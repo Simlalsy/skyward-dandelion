@@ -9,7 +9,7 @@ device does instead, every change made to the tree, and what was verified on rea
 Forked from https://github.com/kirklin/skyward (GPL-3.0). All changes stay under the same licence.
 # Skyward 适配 Redmi 9A (dandelion) — 进度与续作指南
 
-> 状态：**离线实现已完成并编译打包**（手机不在手边期间继续推进）。fbdev 显示后端、super 挂载容错、Keymaster4.0 HIDL 解密后端、fscrypt v1 加钥、keystore2 修正全部写好并编译通过，新镜像已打包。**待手机回来刷入实测**（HIDL 线格式与 fscrypt v1 描述符来源需实机验证迭代）。设备当前已恢复原厂 recovery，系统(crDroid16)正常。
+> 状态：**移植完成，功能逐项实机验证通过；解密已实现待实测**。显示（fbdev 后端）、触摸（含触摸唤醒）、TEE/keymaster/gatekeeper（TWRP Android 11 库集 + 真实 linker64）、super 挂载、`/metadata`（`md_udc`）、BCB（`misc→para`）、备份/恢复、卡刷、格式化、中文 UI 全部在 Redmi 9A 上跑通。解密方面：查明了 `keymaster_key_blob` 的 `pKMblob` 只是 keystore2 `km_compat` 打的 8 字节标记（不是容器），代码已按「剥掉标记 + 带标记兜底」实现，**待一份重新加密过的 /data 做实测**（见 §20）。
 > 目标范围：**B 完整移植含解密**。本文档保留全部已查明的技术事实，续作时无需重新调研。
 
 ## 1. 已达成（可启动 + root adb）
@@ -208,6 +208,8 @@ $adb shell cat /skyward/run/recovery.log   # 诊断日志
 打包命令见§9（含 --libs/--linker）。设备当前刷的是干净镜像，UI 正常。
 
 ## 12. 重大更正：解密卡在 keystore2 层，不是 keymaster 参数（已实机证实）
+
+> **后续更正（见 §20）**：本节「必须走 keystore2」的结论只对了一半。AOSP 源码显示 `pKMblob\0` 是 keystore2 `km_compat` 给**硬件 keymaster 拥有的 blob** 打的 8 字节标记，标记之后就是原始 keymaster blob。因此不需要 keystore2 全栈：剥掉 8 字节即可交给 `IKeymasterDevice`。代码已按此实现。
 
 ### 结论（一句话）
 `/data/unencrypted/key/keymaster_key_blob` **不是 keymaster 原生 blob，而是 keystore2 的 `pKMblob` 容器**。把它送进 keymaster@4.0 `begin()` 必然被 TEE 判为 `INVALID_KEY_BLOB(-33)`。要继续解密必须走 keystore2（`IKeystoreService`），不是继续调 keymaster。
@@ -441,3 +443,28 @@ install: Ran { wipe_cache: false }
 3. 逐页实测：备份/恢复/终端/清除数据/高级菜单；把界面里残留的英文报错文案接入 `fmt`（如 `Refusal::NotAb` 已有中文串，但 `context("not an A/B phone")` 这类直接抛出的字符串会原样显示）。
 4. 解密（keystore2 路线，见 §12）。
 
+
+## 20. 解密：pKMblob 是 km_compat 的 8 字节标记（已实现，待实测）
+
+### 证据
+- AOSP `keystore2/src/km_compat.rs`：`pub const KEYMASTER_BLOB_HW_PREFIX: &[u8] = b"pKMblob\x00";`（硬件 keymaster 拥有、被 km_compat 包裹的 key）、`KEYMASTER_BLOB_SW_PREFIX = b"pKMblob\x01"`（软件模拟）。
+- `keystore2/src/km_compat/km_compat.cpp`：`const size_t kKeyBlobPrefixSize = 8;`、`kKeyBlobMagic[7] = {'p','K','M','b','l','o','b'}`。
+- 本机 `/data/unencrypted/key/keymaster_key_blob`(424B) 头部实测 `70 4b 4d 62 6c 6f 62 00` = `"pKMblob\0"`。
+- `unwrap_keyblob()` 只剥**软件**前缀（交给软件 KeyMint）；**硬件前缀由 C++ 层处理**，即 HW blob = 8 字节标记 + 原始 keymaster blob，没有额外加密层。
+
+### 实现（`crates/skyward-crypto/src/keystore.rs`）
+- 常量 `HW_BLOB_PREFIX = b"pKMblob\0"`、`SW_BLOB_PREFIX = b"pKMblob\x01"`。
+- `StoredKey::load()`：SW 前缀直接拒绝（本移植没有软件 KeyMint，解不开）；HW 前缀剥掉后作为 `key_blob`，原样保留为 `marked_blob`。
+- `StoredKey::unwrap(Unwrap::Hardware)`：先用 `key_blob`；失败时自动用 `marked_blob` 再试一次，两次都失败才报错——这样无论本机 keymaster 接受哪种形态，首次实机测试都能得出结论。
+
+### 为什么不在先前的设备上验证
+测试用的 `/data` 为了验证格式化/备份/卡刷已被重新格式化成**空明文** f2fs，原来的加密密钥材料（`/data/unencrypted/key/*`、`/data/misc/vold/user_keys/*`、`/data/system_de/0/spblob/*`）已不存在。
+
+### 复测步骤
+1. `adb reboot` 正常启动一次系统（crDroid 16），让 vold 重新创建 FBE 与 `keymaster_key_blob`（首次启动要 dexopt，Redmi 9A 上需数分钟）；
+2. `adb shell getprop sys.boot_completed` 为 `1` 后，`adb reboot recovery` 回到 Skyward；
+3. 点「解密」；
+4. 若失败，看 `/skyward/run/recovery.log` 里 keymaster 的返回码：`-33`（INVALID_KEY_BLOB）说明内层仍非原生 blob；`-62`（KEY_REQUIRES_UPGRADE）说明需先 `upgradeKey`（`keymaster.rs` 已有该分支）。
+
+### 附：stock keystore2 在本 recovery 里跑不起来（因此不需要它）
+`/mnt/system/system/bin/servicemanager` 可以启动（root，存活）；但 `/mnt/system/system/bin/keystore2` 直接运行是 Segmentation fault，用 `/apex/com.android.runtime/bin/linker64` 运行则是 linker 阶段 SIGABRT（bionic 的链接错误只进 logd，而 logd 在本 recovery 不可用），且 `/apex` 只有 `com.android.runtime`，没有 `com.android.keystore`。
