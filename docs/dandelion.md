@@ -589,3 +589,29 @@ sha512(sha512(raw))[:8] = dfe7d2f426ecf629   ← 与 ref 完全一致
 1. 在 `open_without_credential` 里确认 `open_users(de/0)` 确实在 `protector()` 之前执行并且成功（把 de/0 的 `keymaster_key_blob` 走 `hardware_key` + `add_key_legacy` 装进去）；
 2. 装完后重新 `ls /data/system_de/0`，若变明文则继续 protector/protobuf 流程；若仍乱，说明 DE 用户密钥的 `app_id` 与共享密钥不同，要用 `secdiscardable` 参与派生；
 3. 无锁机器（本机没有设置锁屏）最后大概率不需要真正的 CE 凭据，DE 装好后 `/data/system` 仍可能是 CE 加密，需要在恢复里对无锁情况走 vold 的默认合成密码。
+
+### 突破 3：/data 与 /sdcard 挂上，DE 层全开（2026-12-08 18:34）
+
+```
+[45.253812] the check of /dev/block/.../userdata ended with 0
+[45.254010] /dev/block/.../userdata holds f2fs at /data
+[45.254118] the users whose own files are still closed: []
+mount → mmcblk0p41 on /data type f2fs (rw,…)
+mount → mmcblk0p41 on /sdcard type f2fs (rw,…)
+```
+
+`/data` 与 `/sdcard` 都已挂上，`/data/system_de/0` 明文可读（accounts_de.db、app_lock…）。
+
+两处关键修正：
+1. `keystore2::key_blob()` 里取出的 blob 同样带 `pKMblob\0` 标记（实测 328 字节，头 `704b4d626c6f6200`），必须剥掉再交给 keymaster，否则 `-33 INVALID_KEY_BLOB`。
+2. `persistent.sqlite` 的 `alias` 列存的是 **text**（`typeof(alias)='text'`，35 字符），之前按 BLOB 绑定永远查不到——现在按文本绑定，`synthetic_password_ced2fe5e14ccb112`（keyentry id 5163571706156355688、blob 328 字节）能正常取出。
+
+### 仍未完成：用户 CE 层
+`/data/media/0`、`/data/system/users` 仍是乱码名，而 `/data/misc/vold/user_keys/ce/0/current/` 现在可读，里面是 `encrypted_key` + `version`，**没有 keymaster_key_blob** → CE 是**软件包裹**（Unwrap::Secret），必须走完整凭据链：
+
+1. `/data/system_de/0/spblob/` 现在可读，取 protector（`.spblob`/`.pwd`/`.secdis`）；
+2. Gatekeeper HIDL `verify`（已在 recovery 里跑起来）→ synthetic password；
+3. `personalized_hash("fbe-key", …)` → file key；
+4. 用 file key 解 `ce/0/current/encrypted_key` → CE key → `install()`。
+
+日志里 `the users whose own files are still closed: []` 是**误报**：`open_users()` 只遍历 `user_keys/de/*`，没有对 CE 目录做任何尝试，所以「没有用户是关着的」。下一步要在 `open_user_files()` 里确认这条链真的被调用，而不是只在无锁时跳过。

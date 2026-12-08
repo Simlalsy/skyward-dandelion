@@ -28,8 +28,8 @@ const FN_STRETCHING: &str = "stretching";
 /// The mark keystore2's km_compat leaves on a key blob: seven bytes spelling
 /// "pKMblob" and one more saying which kind of device owns the key, 0 for a
 /// keymaster in hardware and 1 for one emulated in software.
-const HW_BLOB_PREFIX: &[u8] = b"pKMblob\0";
-const SW_BLOB_PREFIX: &[u8] = b"pKMblob\x01";
+pub(crate) const HW_BLOB_PREFIX: &[u8] = b"pKMblob\0";
+pub(crate) const SW_BLOB_PREFIX: &[u8] = b"pKMblob\x01";
 
 /// SHA-512 of `data` behind a fixed prefix.
 pub fn hash_with_prefix(prefix: &[u8], data: &[u8]) -> Vec<u8> {

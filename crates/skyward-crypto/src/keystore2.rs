@@ -24,10 +24,18 @@ pub fn key_blob(database: &Path, alias: &str) -> Result<Vec<u8>> {
              WHERE k.alias = ?1 AND b.subcomponent_type = ?2 ORDER BY b.id DESC LIMIT 1",
         )
         .context("ask the key service's store for a key")?;
-    let mut rows = query.query((alias.as_bytes(), KEY_BLOB)).context("ask the key service's store for a key")?;
+    // The name of a key is kept as text, so it is asked for as text: a
+    // byte string bound against it matches nothing.
+    let mut rows = query.query((alias, KEY_BLOB)).context("ask the key service's store for a key")?;
     let row = rows
         .next()
         .with_context(|| format!("read what {} says about {alias}", database.display()))?
         .with_context(|| format!("{} holds no key named {alias}", database.display()))?;
-    row.get(0).with_context(|| format!("read the key named {alias}"))
+    let blob: Vec<u8> = row.get(0).with_context(|| format!("read the key named {alias}"))?;
+    // The key service's own store leaves the same mark on a blob it owns as
+    // the keys the phone keeps carry, and the device takes one without it.
+    Ok(match blob.strip_prefix(super::keystore::HW_BLOB_PREFIX) {
+        Some(bare) => bare.to_vec(),
+        None => blob,
+    })
 }
