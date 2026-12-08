@@ -832,6 +832,19 @@ impl Responder {
     }
 
     fn send_object_info(&mut self, cmd: &Command, data: &[u8]) -> Reply {
+        let reply = self.send_object_info_inner(cmd, data);
+        let _ = skyward_sys::kmsg(&format!(
+            "mtp: SendObjectInfo told {:#x} for {:#x} with {} bytes answered {:#06x} {:?}",
+            cmd.params.first().copied().unwrap_or(0),
+            cmd.params.get(1).copied().unwrap_or(0),
+            data.len(),
+            reply.code,
+            reply.params
+        ));
+        reply
+    }
+
+    fn send_object_info_inner(&mut self, cmd: &Command, data: &[u8]) -> Reply {
         let Some([id, parent]) = cmd.take::<2>() else { return Reply::code(response::INVALID_PARAMETER) };
         if !self.storage_named(id) || id == 0xFFFF_FFFF {
             return Reply::code(response::INVALID_STORAGE_ID);
