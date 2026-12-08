@@ -320,8 +320,20 @@ fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
     let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let raw = hardware_key(service, Path::new(SHARED_KEY), wrapped)?;
-    let name = crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+    // Which kind of key the filesystem takes is told by the phone's table, and
+    // not by the partition: it is not mounted yet when its key goes in.
+    let newer = table()?.iter().filter_map(|e| e.extra("fileencryption")).any(|what| what.contains(":v2"));
+    let name = match newer {
+        true => crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?,
+        false => crate::fscrypt::add_key_legacy(&raw, wrapped)?,
+    };
     let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
+    // What the phone's key service gave, and what the phone says the key's
+    // reference is, so the derivation between them can be read off the phone.
+    let _ = std::fs::write(
+        "/skyward/run/shared.key",
+        format!("raw={}\nref={}\nname={}\n", hex::encode(&raw), hex::encode(&recorded[..]), hex::encode(name)),
+    );
     // The file keeps the reference the older kind of key is known by, which is
     // the first half of the name the newer kind goes under.
     if !name.starts_with(&recorded[..]) && !recorded.starts_with(&name[..]) {

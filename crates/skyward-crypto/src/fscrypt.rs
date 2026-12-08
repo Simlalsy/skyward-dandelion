@@ -15,11 +15,48 @@ pub const NAME_BYTES: usize = 16;
 /// descriptor worked out from the key itself, as vold does.
 #[cfg(target_os = "android")]
 pub fn add_key(mount: &Path, raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+    // Which kind of policy the filesystem is under decides which kind of key
+    // it takes. A kernel that takes the newer kind of key while the policy is
+    // the older kind still leaves the files reading as scrambled names.
+    #[cfg(target_os = "android")]
+    {
+        if policy_is_v1(mount) {
+            return add_key_v1(raw, wrapped);
+        }
+    }
     match add_key_v2(mount, raw, wrapped) {
         Ok(name) => Ok(name),
         Err(e) if unsupported(&e) => add_key_v1(raw, wrapped),
         Err(e) => Err(e),
     }
+}
+
+/// Whether the folder is under the older kind of policy, which names its key
+/// by an eight-byte descriptor the key itself gives. A kernel too old for the
+/// newer query answers with ENOTTY, and one that will not say at all is taken
+/// as newer, as the newer way is the one that can be told apart.
+#[cfg(target_os = "android")]
+fn policy_is_v1(dir: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    const GET_POLICY: u32 = 0xc009_6616;
+    const POLICY_BYTES: usize = 24;
+    let Ok(folder) = std::fs::File::open(dir) else { return false };
+    let mut policy = [0u8; 8 + POLICY_BYTES];
+    policy[..8].copy_from_slice(&(POLICY_BYTES as u64).to_ne_bytes());
+    if unsafe { libc::ioctl(folder.as_raw_fd(), GET_POLICY as libc::Ioctl, policy.as_mut_ptr()) } != 0 {
+        return matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENOTTY));
+    }
+    // The policy gives its version first: nought names the key by descriptor.
+    policy[8] == 0
+}
+
+/// Put the key in the older way, which is the way a filesystem under the
+/// older kind of policy takes it. The phone's table says which kind it is
+/// long before the filesystem is mounted, and the older policy cannot be
+/// asked about a partition that is not mounted yet.
+#[cfg(target_os = "android")]
+pub fn add_key_legacy(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+    add_key_v1(raw, wrapped)
 }
 
 /// Whether a refusal means the kernel does not have the newer key store at

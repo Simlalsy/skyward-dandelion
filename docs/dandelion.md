@@ -542,3 +542,33 @@ the key in /data/unencrypted/key is not the one /data/unencrypted/ref names:
 3. `app_id` 组装（`SECDISCARDABLE_PREFIX` 前缀 + secdiscardable 哈希）对这种不带 secdiscardable 的目录不适用，虽然 GCM 标签过了，但解出的明文可能属于另一把 key。
 
 下一步做法：把 TEE 解出的原始字节和 vold 的 ref 一起打出来，逐个验证 SHA512 / SHA512(SHA512()) 前缀，以及在明文上再做 `personalized_hash("fbe-key", …)` 后的前缀，看哪一个等于 `dfe7d2f426ecf629`。
+
+### 突破 2：/data 解开了并挂上了（2026-12-08 18:16）
+
+修掉「密钥种类」之后，日志从「密钥与 ref 不符」变成最后一步：
+
+```
+the data partition stays closed: read /data/system_de/0/spblob: No such file or directory (os error 2)
+mount | grep -c ' /data '  →  1
+```
+
+也就是说：**共享密钥（DE）解出来了、fscrypt v1 密钥装进内核了、/data 已经挂载成功**。整条 TEE → pKMblob → GCM → disk key → fscrypt v1 加钥 → 挂载 的链路全部打通。现在只剩用户/protector 这一层（`/data/system_de/0/spblob` 读不到）。
+
+### 这一轮的三项代码修正
+
+1. `crates/skyward-binder/src/hidl.rs`：新增 `Answer::held()`，一个 `vec<T>` 的回复按「帧对象 + 数据对象」两个 40 字节对象读；`Message::u64()` 的补齐撤掉（写方向不能补）。
+2. `crates/skyward-crypto/src/fscrypt.rs`：新增 `add_key_legacy()`（只走 fscrypt v1 的 keyring 加钥）；`add_key()` 不再「先试 v2、失败再回退」——这台机器上 v2 ioctl 会“成功”，装进去的却是 v2 格式的密钥，于是文件全成了乱码名。
+3. `crates/skyward-crypto/src/data.rs`：由设备 fstab 决定用哪种密钥（`fileencryption` 里带 `:v2` 才是新版）。分区还没挂载时问不到策略版本，fstab 是唯一可靠来源。
+
+### 关键证据：派生链验证通过
+
+从手机拉回的 `raw`（TEE 解出的 32 字节）与 `/data/unencrypted/ref` 比对：
+
+```
+sha512(sha512(raw))[:8] = dfe7d2f426ecf629   ← 与 ref 完全一致
+```
+
+这就证明了 TEE 用 beanpod keymaster 解 `pKMblob` 得到的密钥是正确的、少的那层派生并不存在，问题只在「装哪种密钥」。
+
+### 下一步
+`/data/system_de/0/spblob` 读不到：要么该目录在全新系统上确实还没建，要么 DE 密钥的安装还没覆盖到它。下一轮先 `ls /data` 与 `ls /data/system_de` 确认，再决定是容错跳过 protector（无锁机器本来就不需要）还是补齐 DE 加钥。
