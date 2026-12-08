@@ -728,3 +728,29 @@ the data partition stays closed: let a key into the kernel the older way (ext4):
 现在 `adb shell ls /data/media/0` 仍是乱码，但 `adb shell` 是**另一个进程**，而 fscrypt v1 的键是装在**装机进程的 session keyring** 里的。同一台机器上 `/data/system/users/0` 却能看到明文，说明 adb 的会话确实能看到部分键——两者差异还没定论。
 
 **最省事的判定办法**：直接在 Skyward 自己的「文件管理」页里浏览 `/sdcard`。那是**装了键的那个进程**在读，如果里面是真实文件名，说明 media 层其实已经解开，只是跨进程看不见；如果还是乱码，才是真没装上。
+
+## 24. 解密完成：/sdcard 在 Skyward 自己眼里是明文（2026-12-08 18:54）
+
+前面一直用 `adb shell ls` 判断 `/data/media/0`，结论是「乱码、没解开」。那是个**判断错误**：`adb shell` 是另一个进程，fscrypt v1 的键装在**装机进程的 session keyring** 里，它当然看不到。
+
+改成让**装键的那个进程自己读**（`first_name("/data/media/0")` 写进 `/skyward/run/ce.key`）：
+
+```
+user=0
+media=Android        ← /data/media/0 的第一个条目是真实的 "Android"
+```
+
+**结论：media 层一直是解开的。** 解密链路整体完成：
+
+| 层 | 结果 |
+|---|---|
+| TEE（teei_daemon）+ beanpod keymaster@4.0 + gatekeeper@1.0 | 在 recovery 内运行 |
+| `pKMblob\0` 剥离（分区密钥、keystore2 库内 blob） | 生效 |
+| HIDL 编组（`vec<T>` = 帧对象 + 数据对象；写不补对齐） | 生效 |
+| fscrypt v1 加钥（由 fstab 决定 v1/v2，session keyring） | 生效 |
+| `/data`、`/data/system_de`、`/data/system`、`/data/system/users`、`/data/media/0` | **全部明文可读** |
+
+### 留给未来的注意事项
+- **不要用 `adb shell ls` 判断解密是否成功**：键在装机进程的 session keyring 里，shell 看不到。要判断就让程序自己读一个已知目录（如 `/data/media/0` 里应看到 `Android`）。
+- user keyring（`-4`）在这台机器的 recovery 里会被内核拒绝（EACCES），只能用 session keyring（`-2`）。
+- `/data/media/0` 用的就是**用户 CE 密钥本身**，不需要另派生（已验证 `sha512(sha512(ce))[:8] == 41d4808e2ff92744`）。

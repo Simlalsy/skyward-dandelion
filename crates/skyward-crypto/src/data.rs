@@ -527,6 +527,19 @@ const TAG_BYTES: usize = 16;
 /// none, and a user the phone made one up for needs `owner`, the note the
 /// owner's own secret gave. The owner's files open, their shared storage
 /// shows at /sdcard.
+/// The first name a folder holds, as this program sees it. A name that reads
+/// as it was given says the key the folder is under is in for this program.
+fn first_name(dir: &str) -> String {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => match entries.next() {
+            Some(Ok(entry)) => entry.file_name().to_string_lossy().into_owned(),
+            Some(Err(e)) => format!("error: {e}"),
+            None => "empty".to_string(),
+        },
+        Err(e) => format!("failed: {e}"),
+    }
+}
+
 fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owner: Option<&Token>) -> Result<Note> {
     let protector = protector(user)?;
     let stretched = match &protector.lock {
@@ -592,7 +605,12 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
     // of the same user is kept under can be worked out from it.
     let _ = std::fs::write(
         "/skyward/run/ce.key",
-        format!("user={user}\nce={}\nsp={}\n", hex::encode(&raw), hex::encode(&synthetic_password)),
+        format!(
+            "user={user}\nce={}\nsp={}\nmedia={}\n",
+            hex::encode(&raw),
+            hex::encode(&synthetic_password),
+            first_name("/data/media/0")
+        ),
     );
     // Whether the key is the right one shows in the names: the folder the
     // system made for this user under their own policy reads by the name it
