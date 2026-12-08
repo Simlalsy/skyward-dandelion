@@ -196,8 +196,11 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
     let boot = offered(phone, BOOT);
 
     // The directory for hardware services, started before any service of the
-    // older kind that registers with it.
-    let any_hidl = keys_kind == Kind::Hidl || credentials_kind == Kind::Hidl || boot.as_ref().is_some_and(|(_, k)| *k == Kind::Hidl);
+    // older kind that registers with it. A phone whose keys come from the
+    // newer service keeps that service's directory running already; one whose
+    // keys come from the older service has nowhere to register unless the
+    // directory is started here first.
+    let any_hidl = keys_kind == Kind::Hidl;
     if any_hidl {
         let directory = phone
             .programs
