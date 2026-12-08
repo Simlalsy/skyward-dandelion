@@ -225,7 +225,7 @@ impl<'a> Answer<'a> {
 
     pub fn u64(&mut self) -> Result<u64> {
         // A 64-bit word starts on a boundary of its own size.
-        while self.at % 8 != 0 {
+        while !self.at.is_multiple_of(8) {
             self.take(1)?;
         }
         Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
