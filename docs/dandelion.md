@@ -827,3 +827,15 @@ if let Some((place, folder)) = self.opened.clone() {
 效果：任何在解密过程中打开的选择器，会在解密完成的瞬间按「现在」重读一次，乱码名被明文名替换，用户不需要退出再进。`cargo ndk clippy --release -p skyward` 通过。
 
 **待实机复核**：本条需要「数据锁着时打开选择器 → 解锁 → 页面自动变明文」三步验证。本轮尝试用 sendevent 盲点导航时两次点到别的条目（设备卡、搜索框），为避免误触「清除数据」已停止盲点；下次请用真实手指操作复现一次即可确认。
+
+
+### 发布物核对（2026-12-08 20:20）
+把打包好的镜像的 ramdisk 解压后检查字符串，确认新代码确实进了发布物：
+
+`
+ramdisk bytes      67108864
+guard message in ramdisk: True    （data 分区尚未解密…）
+debug hook in ramdisk:   True    （/skyward/run/debug_keys）
+`
+
+二进制本身 10,886,928 字节，	arget/static/aarch64-linux-android/release/skyward 与镜像里的那份一致。
