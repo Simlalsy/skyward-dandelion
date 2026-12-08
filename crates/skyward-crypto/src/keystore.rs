@@ -63,6 +63,10 @@ pub trait Decryptor {
 pub struct StoredKey {
     encrypted: Vec<u8>,
     key_blob: Option<Vec<u8>>,
+    /// The blob as the phone wrote it, where the mark km_compat leaves on it
+    /// was taken off to make `key_blob`: a device that takes the marked blob
+    /// instead is tried with it before the unwrapping is given up on.
+    marked_blob: Option<Vec<u8>>,
     /// The hash of the blob whose erasure makes the key unrecoverable.
     /// Directories written without one hash nothing.
     secdiscardable_hash: Vec<u8>,
@@ -82,7 +86,7 @@ impl StoredKey {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
             false => Vec::new(),
         };
-        let key_blob = match dir.join(FN_KEY_BLOB).exists() {
+        let (key_blob, marked_blob) = match dir.join(FN_KEY_BLOB).exists() {
             true => {
                 let blob = read(FN_KEY_BLOB)?;
                 if blob.starts_with(SW_BLOB_PREFIX) {
@@ -91,12 +95,16 @@ impl StoredKey {
                 // A blob a hardware device owns carries the mark keystore2's
                 // km_compat leaves on it, so that it knows which device the
                 // key belongs to: the device itself takes the blob as it was
-                // made, with the mark taken off.
-                Some(blob.strip_prefix(HW_BLOB_PREFIX).map_or(blob.clone(), <[u8]>::to_vec))
+                // made, with the mark taken off, and keeps the marked one for
+                // a device that takes it as it stands.
+                match blob.strip_prefix(HW_BLOB_PREFIX) {
+                    Some(inner) => (Some(inner.to_vec()), Some(blob)),
+                    None => (Some(blob), None),
+                }
             }
-            false => None,
+            false => (None, None),
         };
-        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, secdiscardable_hash })
+        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, marked_blob, secdiscardable_hash })
     }
 
     /// What the wrapping is bound to: the directory's own hash and whatever
@@ -123,11 +131,16 @@ impl StoredKey {
         let (nonce, body) = self.encrypted.split_at(NONCE_BYTES);
         match how {
             Unwrap::Hardware(service) => {
-                let blob = self
-                    .key_blob
-                    .as_ref()
-                    .context("this key is wrapped by a secret, and none was given")?;
-                service.gcm_decrypt(blob, &self.app_id(&[]), nonce, body)
+                let blob = self.key_blob.as_ref().context("this key is wrapped by a secret, and none was given")?;
+                match service.gcm_decrypt(blob, &self.app_id(&[]), nonce, body) {
+                    Ok(key) => Ok(key),
+                    // A device that will not take the blob with the mark taken
+                    // off is tried with it on before the failure is reported.
+                    Err(e) => match &self.marked_blob {
+                        Some(marked) => service.gcm_decrypt(marked, &self.app_id(&[]), nonce, body).map_err(|_| e),
+                        None => Err(e),
+                    },
+                }
             }
             Unwrap::Secret(secret) => decrypt_with_secret(&self.app_id(secret), nonce, body),
         }
