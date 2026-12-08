@@ -1245,6 +1245,10 @@ struct Pages<'a> {
     /// and the users whose own files are still closed once it is open.
     decryptor: Option<Decryptor>,
     closed: Vec<Closed>,
+    /// The folder of a place the user is choosing a file in, so that it can be
+    /// read again once the data partition opens under it: names read while it
+    /// was shut are the scrambled ones the disk keeps.
+    opened: Option<(Place, String)>,
     /// Work on whole partitions under way.
     part_worker: Option<partwork::Worker>,
     /// Copying, moving or deleting under way.
@@ -1475,6 +1479,7 @@ impl<'a> Pages<'a> {
             rescue_erasing: false,
             decryptor: None,
             closed: Vec::new(),
+            opened: None,
             part_worker: None,
             worker: None,
             relabeler: None,
@@ -2414,6 +2419,11 @@ impl Pages<'_> {
                 self.closed = opening.closed;
                 show_closed(&mut self.app, &self.closed)?;
                 follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
+                // A folder of the owner's storage read while the partition was
+                // shut holds the names the disk keeps, so it is read again now.
+                if let Some((place, folder)) = self.opened.clone() {
+                    list_place(&mut self.app, place, folder)?;
+                }
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;
@@ -2642,7 +2652,10 @@ impl Pages<'_> {
                 self.decryptor = Some(Decryptor::start(job)?);
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
-            Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
+            Effect::ReadPlace(place, folder) => {
+                list_place(&mut self.app, place, folder.clone())?;
+                self.opened = Some((place, folder));
+            }
             Effect::Paste { op, path, into, clash } => self.paste(op, path, into, clash, now)?,
             Effect::Delete(path) => {
                 ensure!(self.worker.is_none(), "work on files is under way already");

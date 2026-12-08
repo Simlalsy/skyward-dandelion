@@ -810,3 +810,20 @@ sdcard = 5 entries: Android | .picker_transcoded | .transforms | Download | Musi
 
 ### 已经加上的兜底（已编译，待实机复核）
 `crates/skyward/src/ui.rs`：新增 `fn data_open()`（比较 `/data` 与 `/` 的 `st_dev`，相同即未挂载），`list_place()` 在 `Place::Storage` 且未解密时直接给出中文提示「data 分区尚未解密：请先在首页点「解密」，再回来选文件」；`list()` 对以 `/sdcard` 开头的路径同样处理。这样至少不会再显示磁盘上的加密名。
+
+### 修法已实现：解密完成后重读打开中的文件夹（2026-12-08 20:06）
+
+`crates/skyward/src/ui.rs`：
+- 新增字段 `opened: Option<(Place, String)>`（构造函数里 `opened: None`），记录用户正在挑选文件的 place 与路径；
+- `Effect::ReadPlace(place, folder)` 处理器改为 `list_place(&mut self.app, place, folder.clone())?; self.opened = Some((place, folder));`；
+- `decrypt_told()` 的 `Ended::Opened(Ok(..))` 分支（数据分区刚打开之后）追加：
+
+```rust
+if let Some((place, folder)) = self.opened.clone() {
+    list_place(&mut self.app, place, folder)?;
+}
+```
+
+效果：任何在解密过程中打开的选择器，会在解密完成的瞬间按「现在」重读一次，乱码名被明文名替换，用户不需要退出再进。`cargo ndk clippy --release -p skyward` 通过。
+
+**待实机复核**：本条需要「数据锁着时打开选择器 → 解锁 → 页面自动变明文」三步验证。本轮尝试用 sendevent 盲点导航时两次点到别的条目（设备卡、搜索框），为避免误触「清除数据」已停止盲点；下次请用真实手指操作复现一次即可确认。
