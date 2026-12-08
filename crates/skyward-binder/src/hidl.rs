@@ -61,6 +61,11 @@ impl Message {
     }
 
     pub fn u64(&mut self, v: u64) {
+        // A 64-bit word starts on a boundary of its own size: the parcel pads
+        // what comes before it, and the phone reads it back the same way.
+        while self.data.len() % 8 != 0 {
+            self.data.push(0);
+        }
         self.data.extend_from_slice(&v.to_le_bytes());
     }
 
@@ -219,6 +224,10 @@ impl<'a> Answer<'a> {
     }
 
     pub fn u64(&mut self) -> Result<u64> {
+        // A 64-bit word starts on a boundary of its own size.
+        while self.at % 8 != 0 {
+            self.take(1)?;
+        }
         Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("eight bytes")))
     }
 

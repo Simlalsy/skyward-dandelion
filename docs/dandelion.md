@@ -468,3 +468,29 @@ install: Ran { wipe_cache: false }
 
 ### 附：stock keystore2 在本 recovery 里跑不起来（因此不需要它）
 `/mnt/system/system/bin/servicemanager` 可以启动（root，存活）；但 `/mnt/system/system/bin/keystore2` 直接运行是 Segmentation fault，用 `/apex/com.android.runtime/bin/linker64` 运行则是 linker 阶段 SIGABRT（bionic 的链接错误只进 logd，而 logd 在本 recovery 不可用），且 `/apex` 只有 `com.android.runtime`，没有 `com.android.keystore`。
+
+## 23. 解密实测记录（2026-12-08，设备在跑 crDroid 后重新进 recovery）
+
+前提：设备重启进过 crDroid 16，vold 重新创建了 FBE 材料，因此这次终于有可测的 `/data`。
+
+### 第一次尝试：`-33` 消失，改成 `-28`
+`/data/unencrypted/key: feed the decryption: the key service refused with code -28`
+- `-28` = `INVALID_OPERATION_HANDLE`。说明 **`pKMblob` 剥离生效、`begin()` 成功拿到句柄**（此前是 `-33 INVALID_KEY_BLOB`）。
+- 但 `update()` 带着句柄回去被拒 → 读回来的句柄是错的。
+
+### 修：HIDL 的 64 位字要按 8 字节对齐
+`crates/skyward-binder/src/hidl.rs`：`Message::u64()` 写前把 `data` 补到 8 的倍数，`Answer::u64()` 读前把游标补齐到 8 的倍数。libhwbinder 的 `writeInt64`/`readInt64` 就是 `writeAligned(8)`/`readAligned(8)`。`update`/`finish`/`abort` 的唯一参数就是这个句柄，所以之前句柄读错、写错。
+
+### 第二次尝试：`-28` 变成驱动层的 `-22`
+`/data/unencrypted/key: feed the decryption: the call failed in the driver with error -22`
+- `-22` = `EINVAL`，来自 **binder 驱动**而不是 keymaster 服务：说明这个 parcel 在驱动层就被判为不合法（buffer object 与数据区不一致之类），还没到服务。
+- `begin()` 用的是同一套 helper 且成功；`update()` 多出来的东西是：对齐后的 `u64` 句柄、空的 `struct_vec`、`bytes(input)`、内联 authToken、VerificationToken。
+
+### 下一步（一次一变量，每轮重编刷入约 3–4 分钟）
+1. 先只把 `struct_vec(Vec::new(), 0, Vec::new())` 去掉，看 `-22` 是否变成服务层的错误码——若变成 `-38`，则空 `hidl_vec` 的 buffer object 写法不对（可能不该写 address 子对象，或 count=0 时不该带 parent）。
+2. 再单独验 VerificationToken（两个子 buffer，偏移 16/40）。
+3. 对齐问题也可用同样办法隔离：`update` 只发 `u64` + 空 vec + 空 token，看链路是否通。
+
+### 已知仍然正确的部分
+- `pKMblob\0` 8 字节剥离 + 带标记兜底：`begin()` 已不再 `-33`。
+- keymaster/gatekeeper/hwservicemanager 三件套在 recovery 里由 `devices/dandelion.toml` 的 `[[service]]` 起得来（日志 `the directory for the phone's hardware services can run`）。
