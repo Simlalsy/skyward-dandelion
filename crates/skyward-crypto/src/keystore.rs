@@ -202,6 +202,7 @@ mod tests {
         StoredKey {
             encrypted,
             key_blob: None,
+            marked_blob: None,
             secdiscardable_hash: hash_with_prefix(SECDISCARDABLE_PREFIX, secdiscardable),
         }
     }
