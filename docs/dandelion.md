@@ -688,3 +688,26 @@ mount → mmcblk0p41 on /sdcard type f2fs (rw,…)
 - vold 的 `KeyDerivation` 常用 context：`"fbe-key"`、`"media-key"`、`"sskey"`；也可试 `hmac_sha256(raw, "media")[:32]`
 
 这比读源码更快：只要有一个候选命中 descriptor，media 层当场就能开。
+
+### media 密钥的派生问题解决了（2026-12-08 18:46）
+
+从手机拉出 CE 密钥与合成密码后在电脑上验算：
+
+```
+ce   = f957894028d54687 51e4d346317169bb 22bcee6b1683d97a 41d204ce57728567 3f9addb140b2b4fc d61d64140b428e0a 6e7ea08578ca12e3 efc4fd776ccf2dcc
+desc(ce) = sha512(sha512(ce))[:8] = 41d4808e2ff92744   ← 与 /data/media/0 要的完全一致
+```
+
+**所以 media 不需要另派一把密钥：它就是用户的 CE 密钥本身。** 之前的假设（media-key 另派）是错的。
+
+### 但装上去后 `/data/media/0` 仍是乱码——问题在密钥可见性而不是派生
+
+对比事实：
+- `/data/system/users/0`（策略 desc = `dfe7d2f4…`，共享密钥）从 `adb shell ls` 看是**明文**；
+- `/data/media/0`（策略 desc = `41d4808e…`，CE 密钥）从 `adb shell ls` 看是**乱码**，虽然我们确实用 `install(&raw)` 装过这把键。
+
+同一个 keyring 机制、同一个 `adb shell` 视角，一把能看到、一把看不到。剩下要查的是：
+
+1. `fscrypt_keyring()` 把键装进的是**哪个进程的 session keyring**（我们搜 `fscrypt` 建在 session 里）——`adb shell` 与 recovery 是否共享它，取决于两者是否同属 init 的会话；
+2. CE 密钥的安装是否在 `/data` 挂载之后、且真的执行到（`open_user_files` 里 `install()` 之后可以打一行日志确认）；
+3. 若确实是 keyring 作用域问题，vold 的做法是把键装进 **user keyring（root）**，这样整个内核视角都可见——`KEY_SPEC_USER_KEYRING = -4`，改用它可以一次解决可见性问题。
