@@ -25,6 +25,12 @@ const FN_KEY_BLOB: &str = "keymaster_key_blob";
 const FN_SECDISCARDABLE: &str = "secdiscardable";
 const FN_STRETCHING: &str = "stretching";
 
+/// The mark keystore2's km_compat leaves on a key blob: seven bytes spelling
+/// "pKMblob" and one more saying which kind of device owns the key, 0 for a
+/// keymaster in hardware and 1 for one emulated in software.
+const HW_BLOB_PREFIX: &[u8] = b"pKMblob\0";
+const SW_BLOB_PREFIX: &[u8] = b"pKMblob\x01";
+
 /// SHA-512 of `data` behind a fixed prefix.
 pub fn hash_with_prefix(prefix: &[u8], data: &[u8]) -> Vec<u8> {
     let mut padded = prefix.to_vec();
@@ -77,7 +83,17 @@ impl StoredKey {
             false => Vec::new(),
         };
         let key_blob = match dir.join(FN_KEY_BLOB).exists() {
-            true => Some(read(FN_KEY_BLOB)?),
+            true => {
+                let blob = read(FN_KEY_BLOB)?;
+                if blob.starts_with(SW_BLOB_PREFIX) {
+                    bail!("{} is wrapped for a keymaster emulated in software, which Skyward does not run", dir.join(FN_KEY_BLOB).display());
+                }
+                // A blob a hardware device owns carries the mark keystore2's
+                // km_compat leaves on it, so that it knows which device the
+                // key belongs to: the device itself takes the blob as it was
+                // made, with the mark taken off.
+                Some(blob.strip_prefix(HW_BLOB_PREFIX).map_or(blob.clone(), <[u8]>::to_vec))
+            }
             false => None,
         };
         Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, secdiscardable_hash })
