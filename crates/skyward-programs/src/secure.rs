@@ -82,10 +82,6 @@ const LISTENERS: &str = "qseecomd";
 const LISTENERS_READY: &str = "vendor.sys.listeners.registered";
 const OPENERS: [&str; 2] = ["ssgtzd", "hlosminkdaemon"];
 
-/// The directory for hardware services of the older kind, by the name init
-/// knows it under, and the property it sets once it takes calls.
-const HARDWARE_DIRECTORY: &str = "hwservicemanager";
-const HARDWARE_DIRECTORY_READY: &str = "hwservicemanager.ready";
 
 /// The folders a program's libraries are looked for in, by the partition
 /// the program is on: the recovery's own come before the vendor
@@ -195,20 +191,6 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
     // The boot control is absent on a phone that is not A/B.
     let boot = offered(phone, BOOT);
 
-    // The directory for hardware services, started before any service of the
-    // older kind that registers with it. A phone whose keys come from the
-    // newer service keeps that service's directory running already; one whose
-    // keys come from the older service has nowhere to register unless the
-    // directory is started here first.
-    let any_hidl = keys_kind == Kind::Hidl;
-    if any_hidl {
-        let directory = phone
-            .programs
-            .iter()
-            .find(|p| p.name == HARDWARE_DIRECTORY && phone.carries(p))
-            .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
-        start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
-    }
 
     let keys = behind(phone, "the key service", &keys_name, |file| (file.contains("keymint") || file.contains("keymaster")) && !file.contains("strongbox"))?;
     let registers = match keys_kind {

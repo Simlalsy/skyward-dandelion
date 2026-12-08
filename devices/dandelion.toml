@@ -42,6 +42,16 @@ efs = ["nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist"]
 [logd]
 libraries = ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib64/libcap.so"]
 
+# The directory the hardware services of the older kind register with. The
+# phone's own init starts it as part of the system it boots; nothing starts it
+# in a recovery, and the beanpod keymaster has nowhere to register without it.
+[[service]]
+path = "/mnt/system_ext/bin/hwservicemanager"
+libraries = ["/mnt/system_ext/lib64", "/mnt/system/system/lib64", "/system/lib64"]
+user = "system"
+groups = ["system"]
+ready_property = "hwservicemanager.ready"
+
 # The Microtrust TEE the beanpod keymaster talks to. Its daemon loads the
 # trusted applications (the -r/-t words are their UUIDs, as the phone's own
 # microtrust.rc gives them) and serves the keymaster over /dev/teei_client.
