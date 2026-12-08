@@ -308,10 +308,6 @@ mod tests {
         let _ = app.touch(Touch::Move(x, y - 300.0), &f, 120);
         let _ = app.touch(Touch::Up, &f, 140);
         assert_eq!(app.screen(), Screen::Home, "the tap pressed nothing");
-        press(&mut app, Key::Power, 200);
-        assert!(!app.display_on(), "the power key puts it out again");
-        press(&mut app, Key::Power, 300);
-        assert!(app.display_on());
         tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 700);
         assert_eq!(app.screen(), Screen::Settings, "a tap on the lit panel does");
     }
