@@ -316,17 +316,26 @@ const USER_KEYS: &str = "/data/misc/vold/user_keys";
 
 /// Let in the key for the files that belong to no one user. Until it is
 /// in, most of what the data partition holds reads as scrambled names.
+/// Put a key in for the partition, in the way the phone's own table says the
+/// filesystem takes it: the newer kind of key is taken by a kernel whose
+/// filesystem is under the older kind of policy all the same, and the files
+/// then read as scrambled names.
+fn install(raw: &[u8], wrapped: bool) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
+    let newer = table()
+        .map(|entries| entries.iter().filter_map(|e| e.extra("fileencryption")).any(|what| what.contains(":v2")))
+        .unwrap_or(false);
+    match newer {
+        true => crate::fscrypt::add_key(Path::new(MOUNT), raw, wrapped),
+        false => crate::fscrypt::add_key_legacy(raw, wrapped),
+    }
+}
 fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
     let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let raw = hardware_key(service, Path::new(SHARED_KEY), wrapped)?;
     // Which kind of key the filesystem takes is told by the phone's table, and
     // not by the partition: it is not mounted yet when its key goes in.
-    let newer = table()?.iter().filter_map(|e| e.extra("fileencryption")).any(|what| what.contains(":v2"));
-    let name = match newer {
-        true => crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?,
-        false => crate::fscrypt::add_key_legacy(&raw, wrapped)?,
-    };
+    let name = install(&raw, wrapped)?;
     let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
     // What the phone's key service gave, and what the phone says the key's
     // reference is, so the derivation between them can be read off the phone.
@@ -368,7 +377,7 @@ fn open_users(service: &KeyMint) -> Result<Vec<u32>> {
     for user in &users {
         let dir = Path::new(USER_KEYS).join("de").join(user.to_string());
         let raw = hardware_key(service, &dir, wrapped)?;
-        crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+        install(&raw, wrapped)?;
     }
     Ok(users)
 }
@@ -578,7 +587,7 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         true => service.ephemeral_storage_key(&raw).with_context(|| format!("make the key in {} usable now", dir.display()))?,
         false => raw,
     };
-    crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
+    install(&raw, wrapped)?;
     if user == OWNER {
         show_owner_storage()?;
     }
