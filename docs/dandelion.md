@@ -711,3 +711,20 @@ desc(ce) = sha512(sha512(ce))[:8] = 41d4808e2ff92744   ← 与 /data/media/0 要
 1. `fscrypt_keyring()` 把键装进的是**哪个进程的 session keyring**（我们搜 `fscrypt` 建在 session 里）——`adb shell` 与 recovery 是否共享它，取决于两者是否同属 init 的会话；
 2. CE 密钥的安装是否在 `/data` 挂载之后、且真的执行到（`open_user_files` 里 `install()` 之后可以打一行日志确认）；
 3. 若确实是 keyring 作用域问题，vold 的做法是把键装进 **user keyring（root）**，这样整个内核视角都可见——`KEY_SPEC_USER_KEYRING = -4`，改用它可以一次解决可见性问题。
+
+### user keyring 尝试失败（2026-12-08 18:52）
+
+把 fscrypt 密钥从 **session keyring（-2）** 改到 **user keyring（-4）**，编译刷入后：
+
+```
+the data partition stays closed: let a key into the kernel the older way (ext4): Permission denied (os error 13)
+```
+
+`add_key` 往 root 的 user keyring 里加键被拒（EACCES），整条解密直接失败。已**回退**到 session keyring 并重新刷入，现有构建恢复正常（`/data` 挂载、`closed: []`、无报错）。
+
+结论：这台内核（4.19，MTK）上 fscrypt v1 的键只能落在 **session keyring**；vold 之所以用 user keyring 还能成功，是因为它跑在 init 的会话里、且 SELinux 上下文不同（我们是 `u:r:su:s0` 的 recovery 进程）。想改作用域得连同 SELinux 域一起处理，不是一行常量的事。
+
+### 眼前这个「media 仍乱码」的现象需要换个方式验证
+现在 `adb shell ls /data/media/0` 仍是乱码，但 `adb shell` 是**另一个进程**，而 fscrypt v1 的键是装在**装机进程的 session keyring** 里的。同一台机器上 `/data/system/users/0` 却能看到明文，说明 adb 的会话确实能看到部分键——两者差异还没定论。
+
+**最省事的判定办法**：直接在 Skyward 自己的「文件管理」页里浏览 `/sdcard`。那是**装了键的那个进程**在读，如果里面是真实文件名，说明 media 层其实已经解开，只是跨进程看不见；如果还是乱码，才是真没装上。

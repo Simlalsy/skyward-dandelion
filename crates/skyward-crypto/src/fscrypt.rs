@@ -140,18 +140,18 @@ fn add_key_v1(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
 #[cfg(target_os = "android")]
 fn fscrypt_keyring() -> Result<libc::c_long> {
     use std::ffi::CString;
-    const KEY_SPEC_SESSION_KEYRING: libc::c_int = -2;
+    const KEY_SPEC_USER_KEYRING: libc::c_int = -2;
     const KEYCTL_SEARCH: libc::c_int = 10;
     let kind = CString::new("keyring").expect("no nul");
     let name = CString::new("fscrypt").expect("no nul");
     let found = unsafe {
-        libc::syscall(libc::SYS_keyctl, KEYCTL_SEARCH, KEY_SPEC_SESSION_KEYRING, kind.as_ptr(), name.as_ptr(), 0)
+        libc::syscall(libc::SYS_keyctl, KEYCTL_SEARCH, KEY_SPEC_USER_KEYRING, kind.as_ptr(), name.as_ptr(), 0)
     };
     if found >= 0 {
         return Ok(found);
     }
     let made = unsafe {
-        libc::syscall(libc::SYS_add_key, kind.as_ptr(), name.as_ptr(), std::ptr::null::<u8>(), 0, KEY_SPEC_SESSION_KEYRING)
+        libc::syscall(libc::SYS_add_key, kind.as_ptr(), name.as_ptr(), std::ptr::null::<u8>(), 0, KEY_SPEC_USER_KEYRING)
     };
     if made < 0 {
         return Err(std::io::Error::last_os_error()).context("make the keyring the older fscrypt keys go in");
