@@ -788,3 +788,25 @@ sdcard = 0 entries, first:
 1. 查 `read_folder()`（`crates/skyward/src/ui.rs:933` 附近）在页面构建时读的是哪个路径，以及选择器页面是否缓存了构建时的条目；
 2. 用户照片里的乱码名，很可能是**解密之前**构建的列表（当时 `/data` 还锁着），页面没有重建；
 3. 修法方向：解密成功后让列表页失效重建；同时把 `show_owner_storage()` 提到 `install()` 之前，避免出现「已装键但 `/sdcard` 还是空」的中间态。
+
+### 定案：解密后 `sd` 与 `media` 都是明文，乱码来自「解密过程中构建的列表」（2026-12-08 19:55）
+
+把转储挪到 `show_owner_storage()` **之后**（bind 已完成），同一函数同一时刻：
+
+```
+media  = 5 entries: Android | .picker_transcoded | .transforms | Download | Music
+sdcard = 5 entries: Android | .picker_transcoded | .transforms | Download | Music
+```
+
+`/data` 已挂载（`mount | grep -c ' /data '` = 1）。**两条路径、同一个进程，全是明文。**
+
+因此乱码名的来源确定为**时序**，而不是挂载源或密钥作用域：
+1. 用户点「从内部存储安装」→ 触发解密，`/data` 刚挂上（此时 `data_open()` 已为真）；
+2. 选择器在这一瞬间构建列表，CE 密钥尚未装好 → 读到的是磁盘上的加密名；
+3. 该列表被存进 `App` 的 place 状态，**之后不会自动重建**，于是页面一直显示乱码，直到重新进入该页。
+
+### 修法（下一轮实施并验证）
+在解密成功结束时，如果此刻有打开的 place，重新发出一次 `Effect::ReadPlace(place, folder)`（`crates/skyward/src/ui.rs:2621` 处理的就是它），让列表按「现在」重读。这样任何在解密过程中打开的选择器都会自动刷新为明文。
+
+### 已经加上的兜底（已编译，待实机复核）
+`crates/skyward/src/ui.rs`：新增 `fn data_open()`（比较 `/data` 与 `/` 的 `st_dev`，相同即未挂载），`list_place()` 在 `Place::Storage` 且未解密时直接给出中文提示「data 分区尚未解密：请先在首页点「解密」，再回来选文件」；`list()` 对以 `/sdcard` 开头的路径同样处理。这样至少不会再显示磁盘上的加密名。

@@ -345,7 +345,14 @@ fn asked(request: &bcb::Request) -> Asked {
 
 /// Read a folder for the file manager, as it is now.
 fn list(app: &mut App, folder: String) -> Result<()> {
-    let files = read_folder(Path::new(&folder)).map_err(|e| format!("{e:#}"));
+    let files = match data_open() {
+        true => read_folder(Path::new(&folder)),
+        false if folder.starts_with(skyward_crypto::data::SDCARD) => {
+            Err(anyhow::anyhow!("data 分区尚未解密：请先在首页点「解密」，再回来看文件"))
+        }
+        false => read_folder(Path::new(&folder)),
+    }
+    .map_err(|e| format!("{e:#}"));
     app.set_files(folder, files, unix_now()?);
     Ok(())
 }
@@ -353,9 +360,26 @@ fn list(app: &mut App, folder: String) -> Result<()> {
 /// Read a folder of `place` to choose a file to install in, as it is now;
 /// `folder` is its path from the place's top.
 fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
+    // The owner's shared storage is inside the data partition, and until that
+    // partition is open the names in it are the scrambled ones the phone keeps
+    // on disk: saying so is better than listing them.
+    if place == Place::Storage && !data_open() {
+        app.set_place(place, folder, Err("data 分区尚未解密：请先在首页点「解密」，再回来选文件".to_string()), unix_now()?);
+        return Ok(());
+    }
     let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
     app.set_place(place, folder, files, unix_now()?);
     Ok(())
+}
+
+/// Whether the data partition is the one mounted at /data rather than a folder
+/// of the root filesystem standing in for it while it is still shut.
+fn data_open() -> bool {
+    let same = |a: &str, b: &str| match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(one), Ok(other)) => Ok(one.dev() == other.dev()),
+        _ => Err(()),
+    };
+    !matches!(same("/data", "/"), Ok(true))
 }
 
 /// Where `path`, from the top of `place`, is: internal storage is the

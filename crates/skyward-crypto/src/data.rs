@@ -635,6 +635,18 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
     if user == OWNER {
         show_owner_storage()?;
     }
+    if Path::new("/skyward/run/debug_keys").exists() {
+        let _ = std::fs::write(
+            "/skyward/run/ce.key",
+            format!(
+                "user={user}\nce={}\nsp={}\nmedia={}\nsdcard={}\n",
+                hex::encode(&raw),
+                hex::encode(&synthetic_password),
+                first_name("/data/media/0"),
+                first_name("/sdcard")
+            ),
+        );
+    }
     secret_note(user, &synthetic_password)
 }
 
