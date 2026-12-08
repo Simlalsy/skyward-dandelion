@@ -615,3 +615,22 @@ mount → mmcblk0p41 on /sdcard type f2fs (rw,…)
 4. 用 file key 解 `ce/0/current/encrypted_key` → CE key → `install()`。
 
 日志里 `the users whose own files are still closed: []` 是**误报**：`open_users()` 只遍历 `user_keys/de/*`，没有对 CE 目录做任何尝试，所以「没有用户是关着的」。下一步要在 `open_user_files()` 里确认这条链真的被调用，而不是只在无锁时跳过。
+
+### 当前精确边界（2026-12-08 18:37 实测）
+
+| 路径 | 状态 | 说明 |
+|---|---|---|
+| `/data` 根 | 明文 | 共享密钥已装 |
+| `/data/system_de/0` | 明文 | 用户 0 的 DE 密钥已装（`accounts_de.db`、`app_lock` 可读） |
+| `/data/misc/vold/user_keys/{de,ce}/0` | 明文 | 密钥材料本身可读；`ce/0/current` 只有 `encrypted_key`+`version`（软件包裹） |
+| `/data/system` | 明文 | `alarms`、`appops` 可读 |
+| `/data/media` | 明文（`0`、`obb` 可见） | |
+| `/data/media/0` | **乱码** | 用户 0 的外部存储，CE 层 |
+| `/data/system/users` | **乱码** | 用户 0 的 CE 目录 |
+
+所以：**DE 全部打开；用户的 CE 层尚未真正装上密钥**。日志 `the users whose own files are still closed: []` 仍是误报——`open_without_credential()` 里 `protector.lock == None` 分支调用 `open_user_files(service, user, None, None)`，返回值被直接接受，没有校验 CE 目录是否真的变明文。
+
+### 下一轮的具体动作
+1. 在 `open_user_files()` 里加一条校验：装完 CE 密钥后，读 `/data/media/0` 或 `/data/system/users/0` 的第一个目录名，若仍是乱码则按失败返回（写进 `closed` 并在 UI 显示），而不是静默通过。
+2. 校验失败就沿着那条链逐步打点：protector → spblob → keystore2 blob → synthetic password → `personalized_hash("fbe-key")` → `ce/0/current/encrypted_key`（软件 AES-GCM）→ `install()`，看哪一步拿到的是错的值。
+3. 注意 `/data/media/0` 在 vold 里用的是**media 子密钥**（对 `/data/media` 单独 install），与 `/data/system/users` 的 CE 主密钥不是同一把：两个目录要分别看。
