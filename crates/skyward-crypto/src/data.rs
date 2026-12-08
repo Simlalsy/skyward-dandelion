@@ -636,10 +636,20 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         show_owner_storage()?;
     }
     if Path::new("/skyward/run/debug_keys").exists() {
+        let probe = Path::new("/sdcard/_skyward_probe");
+        let wrote = match std::fs::write(probe, vec![7u8; 1024]) {
+            Ok(()) => "ok".to_string(),
+            Err(e) => format!("{e}"),
+        };
+        let back = match std::fs::read(probe) {
+            Ok(read) => read.len().to_string(),
+            Err(e) => format!("{e}"),
+        };
+        let _ = std::fs::remove_file(probe);
         let _ = std::fs::write(
             "/skyward/run/ce.key",
             format!(
-                "user={user}\nce={}\nsp={}\nmedia={}\nsdcard={}\n",
+                "user={user}\nce={}\nsp={}\nmedia={}\nsdcard={}\nwrite={wrote}\nread={back}\n",
                 hex::encode(&raw),
                 hex::encode(&synthetic_password),
                 first_name("/data/media/0"),
