@@ -839,3 +839,16 @@ debug hook in ramdisk:   True    （/skyward/run/debug_keys）
 `
 
 二进制本身 10,886,928 字节，	arget/static/aarch64-linux-android/release/skyward 与镜像里的那份一致。
+
+### 真因与修复：keyring 建在 worker 线程的凭据里（2026-12-08 20:32）
+
+`read_folder()` 加日志后，用户复现一次，日志给出决定性事实：
+
+```
+listed /sdcard: 15 rows, first ["6Z5fRBAAAAgXEUVDm4ZeghN2lbQnQ1z9", ...]   ← 修复前
+listed /sdcard: 15 rows, first ["Android", ".picker_transcoded"]            ← 修复后
+```
+
+UI 线程列到的就是磁盘加密名，即使数据分区已解锁；而 worker 线程读同一路径是明文。根源：`install_session_keyring_to_cred()` 只写**调用者线程**的凭据，`fscrypt_keyring()` 由解密 worker 创建时，该 keyring 只属于那个线程。
+
+**修复（提交 8a42118）**：`main()` 开头（尚无任何线程）调用 `skyward_crypto::fscrypt::prepare()` 先建好 session keyring 与其中的 "fscrypt" keyring，之后所有线程共享。实机验证：选择器显示 `Android`、`.picker_transcoded` 等真实名字，15 行。
