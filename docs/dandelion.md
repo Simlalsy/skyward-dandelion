@@ -660,3 +660,31 @@ mount → mmcblk0p41 on /sdcard type f2fs (rw,…)
 - HIDL 编组：`vec<T>` 回复 = 帧对象 + 数据对象两个 40 字节对象；写方向不补 8 对齐，读方向按对象边界；
 - fscrypt v1 加钥（keyring + `f2fs:`/`ext4:`/`fscrypt:` 三前缀），且**必须由 fstab 决定 v1/v2**，否则内核收下 v2 密钥但文件全乱码；
 - `/data` 挂载、`/data/system_de`、`/data/system`、`/data/system/users` 全部明文。
+
+### 决定性观测：各目录要求的密钥 descriptor（2026-12-08 18:43）
+
+自写静态小工具 `E:\9a\work\policy.c`（GET_POLICY v1，`_IOW('f',21,12)` = **0x400c6615**；注意读方向 `0x800c6615` 会返回 ENOTTY，这是个容易踩的坑）在设备上读出：
+
+```
+/data                 → 无策略（ENODATA，未加密）
+/data/system_de/0     → desc = a2775cb8d416345f   （用户 DE 密钥）
+/data/system          → desc = dfe7d2f426ecf629   ← 与共享密钥一致
+/data/system/users/0  → desc = dfe7d2f426ecf629   ← 同上，难怪 CE 装上就明文了
+/data/misc/vold       → desc = dfe7d2f426ecf629
+/data/media/0         → desc = 41d4808e2ff92744   ← **另一把：media 密钥**
+/data/media           → 无策略
+```
+
+两个结论：
+1. **`dfe7d2f426ecf629` = sha512(sha512(disk key))[:8]**，与我们装进去的共享密钥完全对应——证明整条 fscrypt v1 安装链路是对的；
+2. `/data/media/0` 要的是 **`41d4808e2ff92744`**，与 CE 主密钥不是同一把。
+
+### 下一步：凑出 descriptor 为 41d4808e2ff92744 的那把密钥
+在 `open_user_files()` 里把 CE 密钥原始字节（`raw`）打出来，离线试这些派生，看谁的 `sha512(sha512(k))[:8]` 命中：
+
+- `raw` 本身（排除，已知不等）
+- `personalized_hash("fbe-key", synthetic_password)`（即当前 CE 用的 file_secret）
+- `personalized_hash("media-key", …)` / `personalized_hash("fbe-key", … | user)` 等变体
+- vold 的 `KeyDerivation` 常用 context：`"fbe-key"`、`"media-key"`、`"sskey"`；也可试 `hmac_sha256(raw, "media")[:32]`
+
+这比读源码更快：只要有一个候选命中 descriptor，media 层当场就能开。
