@@ -17,6 +17,19 @@ impl App {
             }
             return Vec::new();
         }
+        // A finger that lit the panel, or that sent the charging screen away,
+        // does nothing more: its lift presses nothing, and neither does it
+        // drag. A finger landing again is a touch like any other.
+        if matches!(self.drag, Drag::Waking) {
+            match ev {
+                Touch::Up => {
+                    self.drag = Drag::Idle;
+                    return Vec::new();
+                }
+                Touch::Move(..) => return Vec::new(),
+                Touch::Down(..) => self.drag = Drag::Idle,
+            }
+        }
         // A finger on the charging screen sends it away for the page, and
         // does nothing else until it lifts.
         if self.charge_shown() {
