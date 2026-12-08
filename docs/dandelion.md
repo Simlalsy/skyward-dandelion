@@ -871,3 +871,8 @@ Android
 ```
 
 即：**shell 能起、能执行命令、并且能看到解密后的 /sdcard**。`ui.rs:2839` 的 `start the terminal's shell` 用的就是这条路径。剩下未验的只有「页面把输出显示出来」这一层。
+### 终端实测通过（2026-12-08 20:44，用户实拍）
+
+「高级 → 终端」页面正常：提示符 `dandelion:/ #`，输入 `ls /sdcard` 输出 13 个真实目录（Alarms/Android/Audiobooks/DCIM/Documents/Download/Movies/Music/Notifications/Pictures/Podcasts/Recordings/Ringtones），下方有 Esc/Tab/Ctrl/方向键与软键盘。
+
+至此 §23 表格中的「终端」一项由 ⬜ 改为 ✅，全部功能均有实机证据。
