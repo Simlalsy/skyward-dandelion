@@ -473,6 +473,9 @@ pub struct Port {
     /// The command being read, kept while the phone attends to something
     /// else.
     reading: Option<(u64, Box<[u8; COMMAND_MAX]>)>,
+    /// What came after the command in the packet it came in: the start of the
+    /// data phase that follows it.
+    pending: Vec<u8>,
     events: VecDeque<[u8; 16]>,
     /// The event going, which ends once the computer polls for it.
     event: Option<(u64, Box<[u8; 16]>)>,
@@ -507,6 +510,7 @@ impl Port {
             packet: 512,
             cancelled: false,
             reading: None,
+        pending: Vec::new(),
             events: VecDeque::new(),
             event: None,
         })
@@ -812,7 +816,8 @@ impl Port {
                     let (_, buf) = self.reading.take().expect("the command read was under way");
                     let n = self.moved(res)?;
                     if n > 0 {
-                        return Ok(Next::Command(buf[..n].to_vec()));
+                        self.pending = if n > HEADER { buf[HEADER..n].to_vec() } else { Vec::new() };
+                return Ok(Next::Command(buf[..n].to_vec()));
                     }
                 }
                 Ok(Err(Interrupted::Cancel)) => {}
@@ -940,11 +945,23 @@ impl Port {
         let mut bufs = [vec![0u8; CHUNK], vec![0u8; CHUNK]];
         // The first piece, past any packet of nothing that ended the data
         // before.
-        let first = loop {
-            let n = self.transfer(&mut bufs[0], false, stop)?;
-            if n > 0 {
-                break n;
+        let first = match std::mem::take(&mut self.pending) {
+            leftover
+                if !leftover.is_empty()
+                    && Header::read(&leftover).is_some_and(|h| h.kind == container::DATA) =>
+            {
+                // What came after the command in the packet it came in starts
+                // the data phase: the computer sends both in one go.
+                let n = leftover.len().min(bufs[0].len());
+                bufs[0][..n].copy_from_slice(&leftover[..n]);
+                n
             }
+            _ => loop {
+                let n = self.transfer(&mut bufs[0], false, stop)?;
+                if n > 0 {
+                    break n;
+                }
+            },
         };
         let _ = skyward_sys::kmsg(&format!("mtp: a data phase began with {first} bytes: {:02x?}", &bufs[0][..first.min(16)]));
         let Some(header) = Header::read(&bufs[0][..first]).filter(|h| h.kind == container::DATA) else {
