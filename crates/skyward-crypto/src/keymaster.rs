@@ -125,10 +125,12 @@ impl<'a> Keymaster<'a> {
         let sets = read.pointed().context("read the sets of characteristics")?;
         let mut out = Vec::new();
         let mut report = String::new();
-        for set in sets.chunks_exact(FRAME_BYTES) {
+        let (sets, _) = sets.as_chunks::<FRAME_BYTES>();
+        for set in sets {
             let mut inner = Answer::new(set);
             let Ok(params) = inner.pointed() else { continue };
-            for param in params.chunks_exact(PARAM_BYTES) {
+            let (params, _) = params.as_chunks::<PARAM_BYTES>();
+            for param in params {
                 let tag = i32::from_le_bytes(param[0..4].try_into().expect("four bytes"));
                 let arm = u32::from_le_bytes(param[4..8].try_into().expect("four bytes"));
                 let value = i64::from_le_bytes(param[8..16].try_into().expect("eight bytes"));
