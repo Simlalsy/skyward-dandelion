@@ -572,3 +572,20 @@ sha512(sha512(raw))[:8] = dfe7d2f426ecf629   ← 与 ref 完全一致
 
 ### 下一步
 `/data/system_de/0/spblob` 读不到：要么该目录在全新系统上确实还没建，要么 DE 密钥的安装还没覆盖到它。下一轮先 `ls /data` 与 `ls /data/system_de` 确认，再决定是容错跳过 protector（无锁机器本来就不需要）还是补齐 DE 加钥。
+
+### 解开之后看到的分层（2026-12-08 18:20，都在 recovery 里实读）
+
+```
+/data                      → 明文可读（adb anr app apex backup cache crdroid_updates …）
+/data/misc/vold/user_keys/de/0 → 明文可读：encrypted_key, keymaster_key_blob, secdiscardable, version
+/data/system_de/0          → 全部是乱码名（3SU+gBAAAAwvcDZVPjc9ILVMSpYwTfmJNbKDb5PnRxE …）
+/data/system_de/0/spblob   → 不存在（因为它的父目录整体仍是乱的）
+/data/unencrypted          → key, mode, per_boot_ref, ref
+```
+
+也就是说：**共享密钥（/data/unencrypted 那一层）已经装好，/data 根目录明文可读**；但 `/data/system_de` 还是乱的，说明它需要的是**用户 0 的 DE 密钥**（`/data/misc/vold/user_keys/de/0`），而不是共享密钥。`spblob` 报「不存在」正是因为它所在目录整层还没解开——所以报错位置偏后了，真正缺的一步是「安装用户 DE 密钥」。
+
+### 下一轮的具体动作
+1. 在 `open_without_credential` 里确认 `open_users(de/0)` 确实在 `protector()` 之前执行并且成功（把 de/0 的 `keymaster_key_blob` 走 `hardware_key` + `add_key_legacy` 装进去）；
+2. 装完后重新 `ls /data/system_de/0`，若变明文则继续 protector/protobuf 流程；若仍乱，说明 DE 用户密钥的 `app_id` 与共享密钥不同，要用 `secdiscardable` 参与派生；
+3. 无锁机器（本机没有设置锁屏）最后大概率不需要真正的 CE 凭据，DE 装好后 `/data/system` 仍可能是 CE 加密，需要在恢复里对无锁情况走 vold 的默认合成密码。
