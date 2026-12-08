@@ -122,7 +122,7 @@ impl<'a> Keymaster<'a> {
         if error != 0 {
             return Err(Refused(error)).context("ask what the key is bound to");
         }
-        let sets = read.pointed().context("read the sets of characteristics")?;
+        let sets = read.held().context("read the sets of characteristics")?;
         let mut out = Vec::new();
         let mut report = String::new();
         let (sets, _) = sets.as_chunks::<FRAME_BYTES>();
@@ -205,7 +205,7 @@ impl<'a> Keymaster<'a> {
         if error != 0 {
             return Err(Refused(error)).context("start a decryption");
         }
-        read.pointed().context("read the parameters the decryption came back with")?;
+        read.held().context("read the parameters the decryption came back with")?;
         let handle = read.u64().context("read the decryption's handle")?;
         // What went and what came back, so the layout of the answer can be
         // read off the phone itself rather than guessed at.
@@ -226,7 +226,7 @@ impl<'a> Keymaster<'a> {
         if error != 0 {
             return Err(Refused(error)).context("renew the key");
         }
-        Ok(read.pointed().context("read the renewed key")?.to_vec())
+        Ok(read.held().context("read the renewed key")?.to_vec())
     }
 
     fn update(&self, operation: u64, input: &[u8]) -> Result<Vec<u8>> {
@@ -244,8 +244,8 @@ impl<'a> Keymaster<'a> {
             return Err(Refused(error)).context("feed the decryption");
         }
         read.i32().context("read how much the decryption took")?;
-        read.pointed().context("read the parameters the decryption came back with")?;
-        Ok(read.pointed().context("read what the decryption gave back")?.to_vec())
+        read.held().context("read the parameters the decryption came back with")?;
+        Ok(read.held().context("read what the decryption gave back")?.to_vec())
     }
 
     fn finish(&self, operation: u64) -> Result<Vec<u8>> {
@@ -263,8 +263,8 @@ impl<'a> Keymaster<'a> {
         if error != 0 {
             return Err(Refused(error)).context("close the decryption");
         }
-        read.pointed().context("read the parameters the decryption came back with")?;
-        Ok(read.pointed().context("read what the decryption ended with")?.to_vec())
+        read.held().context("read the parameters the decryption came back with")?;
+        Ok(read.held().context("read what the decryption ended with")?.to_vec())
     }
 
     fn abort(&self, operation: u64) -> Result<()> {

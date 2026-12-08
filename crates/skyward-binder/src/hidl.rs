@@ -236,10 +236,28 @@ impl<'a> Answer<'a> {
         Ok(self.take(4)?[0] != 0)
     }
 
-    /// The bytes an address in the reply points at. The driver has already
-    /// moved them into this program's own room and rewritten the address,
-    /// so they are read where they lie.
-    pub fn pointed(&mut self) -> Result<&'a [u8]> {
+    /// A vector a call answers with: one object for the vector itself, which
+    /// gives where its bytes are and how many, and then one for the bytes.
+    /// Both are read, so what comes after them is read where it lies.
+    pub fn held(&mut self) -> Result<&'a [u8]> {
+        let held = self.address()?;
+        let bytes = self.address()?;
+        let mut count = 0u64;
+        if held.0 != 0 {
+            let vector = unsafe { std::slice::from_raw_parts(held.0 as *const u8, 16) };
+            count = u64::from_le_bytes(vector[8..16].try_into().expect("eight bytes"));
+        }
+        if bytes.0 == 0 || bytes.1 == 0 {
+            return Ok(&[]);
+        }
+        if count != 0 && count != bytes.1 {
+            bail!("the answer says {count} bytes and carries {}", bytes.1);
+        }
+        Ok(unsafe { std::slice::from_raw_parts(bytes.0 as *const u8, bytes.1 as usize) })
+    }
+
+    /// One address in a reply, as the place its bytes are and how many.
+    fn address(&mut self) -> Result<(u64, u64)> {
         let raw = self.take(ADDRESS_BYTES)?;
         let kind = u32::from_le_bytes(raw[0..4].try_into().expect("four bytes"));
         if kind != ADDRESS {
@@ -247,6 +265,14 @@ impl<'a> Answer<'a> {
         }
         let at = u64::from_le_bytes(raw[8..16].try_into().expect("eight bytes"));
         let length = u64::from_le_bytes(raw[16..24].try_into().expect("eight bytes"));
+        Ok((at, length))
+    }
+
+    /// The bytes an address in the reply points at. The driver has already
+    /// moved them into this program's own room and rewritten the address,
+    /// so they are read where they lie.
+    pub fn pointed(&mut self) -> Result<&'a [u8]> {
+        let (at, length) = self.address()?;
         if at == 0 {
             bail!("the service left out something the call asked for");
         }

@@ -516,3 +516,29 @@ install: Ran { wipe_cache: false }
 
 ### 待办（下一步就是这个）
 `crates/skyward-binder/src/hidl.rs` 的 `Answer::pointed()` 需要按「帧对象 + 数据对象」两个对象来读进回复；`update`/`finish` 的回复里各有两个 vec（参数表与输出），都必须成对消费。输出数据（解出来的密钥）在数据对象里，其指针是驱动换写成我们进程内的地址，取值时要用该指针而不是在 parcel 里顺序扫描——这一点需要按同样方式从手机再拉一份 `update` 的回复来确认。
+
+### 突破：keymaster 的加解密链路打通了（2026-12-08 18:08）
+
+修掉两处后，错误从「密钥服务拒绝」变成「派生的密钥与 ref 不符」：
+
+1. **HIDL 的一个 `vec<T>` 回复占两个缓冲对象**（40+40=80 字节）。`Answer::pointed()` 只读一个，导致句柄读到对象头。新增 `Answer::held()`：先读帧对象，再读数据对象（数据对象长度 0 时返回空），`begin/update/finish/upgrade/getKeyCharacteristics` 的回复一律用它。
+2. `Message::u64()` 的 8 字节补齐**要撤掉**：加上它会让服务端把 parcel 判为非法（`-22`）。只有读回复侧需要按对象边界走。
+
+结果：`begin → update → finish` 全程通过，**TEE 用 pKMblob 解开硬件包裹的密钥成功**，GCM 标签校验也通过。这一条是整条解密链关键的一环。
+
+### 现在卡在最后一步：派生出的密钥与 `/data/unencrypted/ref` 不符
+
+```
+the key in /data/unencrypted/key is not the one /data/unencrypted/ref names:
+  new      = 4b463da69a95a3cd42f943303327fdf1
+  recorded = dfe7d2f426ecf6290000000000000000
+```
+
+`recorded` 是 16 字节，前 8 字节有效、后 8 字节全 0（vold 的 v1 引用按 8 字节存）。两者**完全不同**，不是长度或格式问题，是密钥本身不对。
+
+下一个假设（按可能性排序）：
+1. `/data/unencrypted/key` 里装的是**两级密钥**：`keymaster_key_blob` 解出的是「密钥加密密钥」，还要用它解 `encrypted_key` 才得到真正的 disk key。当前 `StoredKey::unwrap(Unwrap::Hardware)` 已经把 `encrypted_key` 的 nonce+body 交给 TEE 里的 GCM 解，但仍可能少了一层 `personalized_hash("fbe-key", …)` 派生。
+2. `/data/unencrypted/ref` 记的是「共享密钥」（vold 的 `android-synthetic-password` 体系）的引用，而我们需要的是 `KeyStorage` 里 `fbe-key` 那条派生链。
+3. `app_id` 组装（`SECDISCARDABLE_PREFIX` 前缀 + secdiscardable 哈希）对这种不带 secdiscardable 的目录不适用，虽然 GCM 标签过了，但解出的明文可能属于另一把 key。
+
+下一步做法：把 TEE 解出的原始字节和 vold 的 ref 一起打出来，逐个验证 SHA512 / SHA512(SHA512()) 前缀，以及在明文上再做 `personalized_hash("fbe-key", …)` 后的前缀，看哪一个等于 `dfe7d2f426ecf629`。

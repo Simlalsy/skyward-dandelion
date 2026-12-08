@@ -322,8 +322,14 @@ fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
     let raw = hardware_key(service, Path::new(SHARED_KEY), wrapped)?;
     let name = crate::fscrypt::add_key(Path::new(MOUNT), &raw, wrapped)?;
     let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
-    if name != recorded {
-        anyhow::bail!("the key in {SHARED_KEY} is not the one {SHARED_NAME} names");
+    // The file keeps the reference the older kind of key is known by, which is
+    // the first half of the name the newer kind goes under.
+    if !name.starts_with(&recorded[..]) && !recorded.starts_with(&name[..]) {
+        anyhow::bail!(
+            "the key in {SHARED_KEY} is not the one {SHARED_NAME} names: new = {}, recorded = {}",
+            hex::encode(name),
+            hex::encode(&recorded[..])
+        );
     }
     Ok(name)
 }
