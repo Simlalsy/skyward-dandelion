@@ -117,7 +117,21 @@ impl App {
             || self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize, rise))
     }
 
-    /// Draw the columns of the current page's rows drawn from where they
+    /// Note how a page's bands are laid before the first few frames of a run, for
+/// working out where rows drawn twice come from.
+fn note_bands(note: &str) {
+    use std::io::Write;
+    /// How many band notes are kept: enough for the first page drawn on a
+    /// phone that shows the bands put twice.
+    static NOTES: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    if NOTES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 24
+        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/skyward/run/bands.log")
+    {
+        let _ = writeln!(f, "{note}");
+    }
+}
+
+/// Draw the columns of the current page's rows drawn from where they
     /// were drawn to, on to `wide`.
     fn draw_cols(&mut self, f: &Fonts, info: &DeviceInfo, wide: u32) {
         let w = self.pane_w();
@@ -131,6 +145,7 @@ impl App {
         let band = Band { rows: (held.start, held.end), cols: (self.cols, wide) };
         let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
         let part = pages::render(self.screen(), &cx).canvas;
+        Self::note_bands(&format!("cols {}..{wide} held={:?} part={:?}", self.cols, held, part.held()));
         self.frame.as_mut().expect("drawn above").canvas.replace(&part);
         self.cols = wide;
         self.layer = None;
@@ -156,6 +171,7 @@ impl App {
             return;
         }
         let w = self.pane_w();
+        Self::note_bands(&format!("rows from={from} to={to} held={:?} h={h} w={w} bands={bands:?}", frame.canvas.held()));
         self.draw_cols(f, info, w);
         let t = self.theme();
         let screen = self.screen();
@@ -481,6 +497,7 @@ impl App {
             // and the page colour past the ends; every pixel is written
             // once.
             let h = out.h as f32;
+            Self::note_bands(&format!("page offset={offset} scroll={scroll} rows={} h={h}", frame.rows.is_some()));
             let span = frame.rows.as_ref().map(|r| ((r.edges[0] - offset).clamp(0.0, h), (r.bottom() - offset).clamp(0.0, h)));
             let (list_top, list_end) = span.unwrap_or((h, h));
             let first = (-offset).clamp(0.0, h) as usize;

@@ -1051,6 +1051,19 @@ pub mod fb {
             // blue takes them swapped.
             let bgra = var.red.offset > var.blue.offset;
             let id = String::from_utf8_lossy(&fix.id).trim_end_matches('\0').to_string();
+            {
+                // What the driver says of the screen, for working out where the
+                // visible part of the memory starts.
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/skyward/run/fb.log") {
+                    let _ = writeln!(
+                        f,
+                        "id={id:?} xres={} yres={} xvirt={} yvirt={} xoff={} yoff={} bpp={} stride={} smem={} rgba_offsets={},{},{},{}",
+                        var.xres, var.yres, var.xres_virtual, var.yres_virtual, var.xoffset, var.yoffset, var.bits_per_pixel,
+                        fix.line_length, fix.smem_len, var.red.offset, var.green.offset, var.blue.offset, var.transp.offset
+                    );
+                }
+            }
             let summary = format!("fbdev {id} {w}x{h} 32bpp {}", if bgra { "BGRA" } else { "RGBA" });
             let mut s = FbSurface {
                 file,
