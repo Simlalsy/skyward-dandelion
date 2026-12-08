@@ -91,6 +91,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       devices: ${{ steps.list.outputs.devices }}
+      stock: ${{ steps.list.outputs.stock }}
     steps:
       - uses: actions/checkout@v7
       - id: list
@@ -100,8 +101,17 @@ jobs:
           if [ -n "$DEVICE" ]; then
             test -f "devices/$DEVICE.toml"
             echo "devices=$(jq -nc --arg device "$DEVICE" '[$device]')" >> "$GITHUB_OUTPUT"
+            if grep -q '^\[stock\]' "devices/$DEVICE.toml"; then
+              echo "stock=$(jq -nc --arg device "$DEVICE" '[$device]')" >> "$GITHUB_OUTPUT"
+            else
+              echo "stock=[]" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "devices=$(basename -s .toml devices/*.toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+            # Only a device whose config pins the stock build it is made on can
+            # have a recovery made here: a port that builds from an image it
+            # keeps itself, as the Redmi 9A port does, names none.
+            echo "stock=$(grep -l '^\[stock\]' devices/*.toml | xargs -r basename -s .toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
           fi
 
   recovery:
@@ -111,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: ${{ fromJSON(needs.devices.outputs.devices) }}
+        device: ${{ fromJSON(needs.devices.outputs.stock) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
