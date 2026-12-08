@@ -108,10 +108,13 @@ jobs:
             fi
           else
             echo "devices=$(basename -s .toml devices/*.toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
-            # Only a device whose config pins the stock build it is made on can
-            # have a recovery made here: a port that builds from an image it
-            # keeps itself, as the Redmi 9A port does, names none.
-            echo "stock=$(grep -l '^\[stock\]' devices/*.toml | xargs -r basename -s .toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+            # This fork builds one phone, the Redmi 9A, and packs its image
+            # outside this workflow: packing needs the stock package the phone
+            # ships with and the vendor libraries from the phone's own recovery,
+            # neither of which is fetched here. So no device image is made on a
+            # push or a tag, and the dandelion images handed out are the ones
+            # built by hand and attached to a release.
+            echo "stock=[]" >> "$GITHUB_OUTPUT"
           fi
 
   recovery:
