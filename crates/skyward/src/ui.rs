@@ -1745,6 +1745,9 @@ impl<'a> Pages<'a> {
             if self.app.take_dirty() || !self.surface.is_on() || moving {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+                if Path::new("/skyward/run/dump_frame").exists() {
+                    let _ = fs::write("/skyward/run/frame.rgba", &self.screen.data);
+                }
                 self.surface.present(&self.screen)?;
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
