@@ -857,3 +857,17 @@ UI 线程列到的就是磁盘加密名，即使数据分区已解锁；而 work
 用户在 Windows 资源管理器打开「此电脑 → Redmi 9A → 内部存储设备」，看到的是真实目录：`.picker_transcoded / .transforms / Alarms / Android / Audiobooks / DCIM / Documents / Download / Movies / Music / Notifications / Pictures / Podcasts / Recordings / Ringtones`。
 
 服务端日志同一时刻出现 `mtp: the computer cancelled 0x100c`（上一次枚举的收尾），说明 MTP 在 /data 解锁后正常提供内部存储。`Ui::offer_storage()`（`crates/skyward/src/ui.rs:2498`）按 `data.storage_open()` 重新 offer，这条链路有效。
+### 终端：底层机制已实测（2026-12-08 20:44）
+
+UI 页未用手点开（坐标误点风险），但它依赖的东西已在设备上直接验证：
+
+```
+/system/bin/sh      -rwxr-xr-x 215920
+/system/bin/toybox  -rwxr-xr-x 370236
+$ /system/bin/sh -c 'echo hi; ls /sdcard | head -n 2'
+hi
+Alarms
+Android
+```
+
+即：**shell 能起、能执行命令、并且能看到解密后的 /sdcard**。`ui.rs:2839` 的 `start the terminal's shell` 用的就是这条路径。剩下未验的只有「页面把输出显示出来」这一层。
