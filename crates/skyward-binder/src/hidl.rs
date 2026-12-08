@@ -60,12 +60,12 @@ impl Message {
         self.data.extend_from_slice(&v.to_le_bytes());
     }
 
+    /// What the call is made of, as it goes to the phone.
+    pub fn written(&self) -> &[u8] {
+        &self.data
+    }
+
     pub fn u64(&mut self, v: u64) {
-        // A 64-bit word starts on a boundary of its own size: the parcel pads
-        // what comes before it, and the phone reads it back the same way.
-        while self.data.len() % 8 != 0 {
-            self.data.push(0);
-        }
         self.data.extend_from_slice(&v.to_le_bytes());
     }
 

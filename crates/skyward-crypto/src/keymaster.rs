@@ -206,7 +206,13 @@ impl<'a> Keymaster<'a> {
             return Err(Refused(error)).context("start a decryption");
         }
         read.pointed().context("read the parameters the decryption came back with")?;
-        read.u64().context("read the decryption's handle")
+        let handle = read.u64().context("read the decryption's handle")?;
+        // What went and what came back, so the layout of the answer can be
+        // read off the phone itself rather than guessed at.
+        let _ = std::fs::write("/skyward/run/begin.request", call.written());
+        let _ = std::fs::write("/skyward/run/begin.reply", reply.bytes());
+        let _ = std::fs::write("/skyward/run/begin.handle", handle.to_le_bytes());
+        Ok(handle)
     }
 
     fn upgrade(&self, key_blob: &[u8], app_id: &[u8], nonce: &[u8]) -> Result<Vec<u8>> {

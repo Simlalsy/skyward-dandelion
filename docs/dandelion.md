@@ -494,3 +494,25 @@ install: Ran { wipe_cache: false }
 ### 已知仍然正确的部分
 - `pKMblob\0` 8 字节剥离 + 带标记兜底：`begin()` 已不再 `-33`。
 - keymaster/gatekeeper/hwservicemanager 三件套在 recovery 里由 `devices/dandelion.toml` 的 `[[service]]` 起得来（日志 `the directory for the phone's hardware services can run`）。
+
+### 决定性证据：begin 的回复字节（96 字节，从手机拉回）
+```
+  0: 00 00 00 00 00 00 00 00   <- 前 4 字节传输层状态，后 4 字节 ErrorCode=0（成功）
+  8: 85 2a 74 70 00 00 00 00   <- 缓冲对象 #1：ADDRESS(0x70742a85) + flags 0
+ 16: 68 d0 ca 86 7d 00 00 00   <-   ptr = 0x7d86cad068
+ 24: 10 00 00 00 00 00 00 00   <-   length = 16（这正是 hidl_vec 结构体本身：ptr+size+owns）
+ 32: 00 00 00 00 00 00 00 00   <-   parent = 0
+ 40: 00 00 00 00 00 00 00 00   <-   parent_offset = 0
+ 48: 85 2a 74 70 01 00 00 00   <- 缓冲对象 #2：ADDRESS + flags 1（INSIDE_ANOTHER，即 #1 的子）
+ 56: 00 00 00 00 00 00 00 00   <-   ptr = 0（空）
+ 64: 00 00 00 00 00 00 00 00   <-   length = 0（空参数表，没有数据）
+ 72: 00 00 00 00 00 00 00 00   <-   parent = 0
+ 80: 00 00 00 00 00 00 00 00   <-   parent_offset = 0
+ 88: 85 6a 3b 27 2b d6 b3 40   <- OperationHandle，u64 = 0x40b3d62b273b6a85
+```
+我们解析出的「句柄」是 `6181628549 = 0x0000000170742a85`，正好是字节 48..56 —— 也就是**第二个缓冲对象的开头（ADDRESS 魔数 + flags）**。
+
+结论：**HIDL 的一个 `vec<T>` 返回占两个缓冲对象（40+40=80 字节）**，不是我们 `pointed()` 以为的一个（40 字节）。`begin` 的回复真实布局是：`ErrorCode(4)` + `vec<KeyParameter>`（2 个对象，80 字节）+ `OperationHandle(8)`，句柄在偏移 88。我们少读了一个对象，于是把对象头当成了句柄，这正是 `-28 INVALID_OPERATION_HANDLE` 的全部原因。
+
+### 待办（下一步就是这个）
+`crates/skyward-binder/src/hidl.rs` 的 `Answer::pointed()` 需要按「帧对象 + 数据对象」两个对象来读进回复；`update`/`finish` 的回复里各有两个 vec（参数表与输出），都必须成对消费。输出数据（解出来的密钥）在数据对象里，其指针是驱动换写成我们进程内的地址，取值时要用该指针而不是在 parcel 里顺序扫描——这一点需要按同样方式从手机再拉一份 `update` 的回复来确认。
