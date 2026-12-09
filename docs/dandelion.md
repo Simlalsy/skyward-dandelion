@@ -890,3 +890,9 @@ The recovery copies everything in `/tmp/skyward-import` into the internal
 storage as soon as it opens it, from the process that holds the file based
 encryption key. Verified on the device: the file arrives under `/sdcard`
 with its name and size intact, and the inbox is emptied.
+
+## Known limits on this phone
+
+- **MTP write is not usable.** Windows sends `SendObjectInfo` and then `SendObject`, but never starts the data phase: the device waits about 35 seconds and the host cancels. Both orderings (answer first, answer after the data) were tried on the phone; no byte ever arrives, and `dmesg` shows no gadget error. Fixing it needs evidence from the Windows side.
+- Encryption for the stock Android 11 build is not covered (its key material uses scrypt stretching, which this recovery refuses on purpose).
+- Dual boot, OTA, fastbootd and A/B slot features do not apply: the phone is A-only without slots.
