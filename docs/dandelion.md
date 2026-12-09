@@ -1012,3 +1012,35 @@ Verified after the fix: `/dev/block/mmcblk0p18 on /mnt/vendor/persist` and
 The clock itself still reports `read persist's time/ats_2: No such file or
 directory` on this phone: its persist carries no `time/ats_2`, so the clock
 comes from the RTC alone. That never blocked anything.
+
+## 27. The kernel's wait, and how the phone gets its storage back
+
+Opening 「从内部存储安装」 or 「通过电脑安装」 while the kernel port was serving
+stayed on 「正在读取文件」 and 「正在切换 USB 模式」, with this in the kernel log:
+
+    file transfer kept internal storage: the MTP thread has not let go of the storage
+
+The cause is in the driver: `mtp_read()` waits for the computer inside the
+kernel (`wait_event_interruptible(dev->read_wq, …)`) and ignores
+`O_NONBLOCK`. The MTP thread therefore sits inside that read, and the wake
+pipe this side writes reaches `poll()` but not a thread already in the kernel.
+The thread's `wchan` read `monitor_mtp_read`, which is what pointed at it.
+
+A failed attempt is worth recording. Moving the node's read to a thread of its
+own, with a pipe saying a transfer came, let the main thread answer the phone
+— but it broke the session: the host opened it, `GetObjectPropList` answered
+`0x2003`, the host reset the link (`reading the node ended: I/O error`), and
+Windows stopped showing the storage at all. The read stays where it was.
+
+The fix: the phone pokes the thread with `SIGUSR1` whenever it has something to
+ask, and the handler is installed without `SA_RESTART`, so the kernel's wait
+ends with `EINTR`. `kernel::Port::transfer` treats that as a read that broke
+off (`Halt::Aborted`), which the session loop already retries; it then takes in
+the phone's message.
+
+Measured on the phone: selecting a zip while MTP was serving printed
+`install: /sdcard/skyward-install-test2.zip, 587 bytes`, then
+`install: a zip with an install script`, and finally
+`install: Ran { wipe_cache: false }`; the storage was offered again after it
+and a file copied over MTP straight afterwards. 备份 and 恢复 go through the
+same handoff and no longer print the message either.
