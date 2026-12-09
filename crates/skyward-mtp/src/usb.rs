@@ -816,10 +816,11 @@ impl Port {
                     let (_, buf) = self.reading.take().expect("the command read was under way");
                     let n = self.moved(res)?;
                     if n > 0 {
-                        // What follows a command is its parameters, not the data phase: the data
-                // comes as a container of its own.
-                self.pending.clear();
-                return Ok(Next::Command(buf[..n].to_vec()));
+                        let _ = skyward_sys::kmsg(&format!(
+                            "mtp: a command packet of {n} bytes, {} of them after its header",
+                            n.saturating_sub(HEADER)
+                        ));
+                        return Ok(Next::Command(buf[..n].to_vec()));
                     }
                 }
                 Ok(Err(Interrupted::Cancel)) => {}
@@ -938,6 +939,15 @@ impl Port {
     /// or `unbounded`, with a short packet after the first transfer. Once
     /// `sink` fails, the rest is read and dropped: the header, the bytes
     /// `sink` took, and its error.
+    /// The computer sends the data of a transaction in the same packet as its
+    /// command: what follows the command's parameters is the start of it.
+    pub fn set_pending(&mut self, tail: &[u8]) {
+        self.pending.clear();
+        if !tail.is_empty() {
+            self.pending.extend_from_slice(tail);
+        }
+    }
+
     pub fn receive(
         &mut self,
         stop: &mut dyn FnMut() -> bool,

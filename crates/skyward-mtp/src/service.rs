@@ -234,6 +234,18 @@ fn session(port: &mut Port, r: &mut Responder, mail: &mut Mailbox) -> Result<End
             kmsg(&format!("mtp: {} bytes came that are no command", bytes.len()))?;
             continue;
         };
+        // The data of a transaction may start in the packet its command came
+        // in: what follows the command's parameters is the start of it.
+        let at = 12 + 4 * cmd.params.len();
+        let tail = bytes.get(at..).unwrap_or_default();
+        kmsg(&format!(
+            "mtp: {:#06x} with {} params in {} bytes, {} after them: {:02x?}",
+            cmd.code, cmd.params.len(), bytes.len(), tail.len(),
+            &tail[..tail.len().min(12)]
+        ))?;
+        if !tail.is_empty() {
+            port.set_pending(tail);
+        }
         transaction = cmd.transaction;
         match answer(port, r, mail, &cmd) {
             Ok(()) => {}
