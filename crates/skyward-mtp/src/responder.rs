@@ -21,6 +21,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+/// Put `line` in the kernel log, where the recovery's own lines go. This
+/// crate is also built for computers, which have no such log: the line is
+/// dropped there rather than tying the whole crate to Android.
+fn note(line: &str) {
+    #[cfg(target_os = "android")]
+    let _ = skyward_sys::kmsg(line);
+    #[cfg(not(target_os = "android"))]
+    let _ = line;
+}
+
 /// The storage the phone offers, the first of the first.
 pub const STORAGE_ID: u32 = 0x0001_0001;
 
@@ -397,11 +407,11 @@ impl Responder {
                     match skyward_files::make_file(&path, Ownership::Shared) {
                         Ok(file) => {
                             let handle = store.add(TOP, name.into(), false);
-                            let _ = skyward_sys::kmsg(&format!("mtp: taking a file into {}", path.display()));
+                            note(&format!("mtp: taking a file into {}", path.display()));
                             Some((handle, path, file))
                         }
                         Err(e) => {
-                            let _ = skyward_sys::kmsg(&format!("mtp: no file for the contents: {e:#}"));
+                            note(&format!("mtp: no file for the contents: {e:#}"));
                             None
                         }
                     }
@@ -862,8 +872,7 @@ impl Responder {
 
     fn send_object_info(&mut self, cmd: &Command, data: &[u8]) -> Reply {
         let reply = self.send_object_info_inner(cmd, data);
-        let _ = skyward_sys::kmsg(&format!(
-            "mtp: SendObjectInfo told {:#x} for {:#x} with {} bytes answered {:#06x} {:?}",
+        note(&format!("mtp: SendObjectInfo told {:#x} for {:#x} with {} bytes answered {:#06x} {:?}",
             cmd.params.first().copied().unwrap_or(0),
             cmd.params.get(1).copied().unwrap_or(0),
             data.len(),
@@ -875,7 +884,7 @@ impl Responder {
 
     fn send_object_info_inner(&mut self, cmd: &Command, data: &[u8]) -> Reply {
         if data.is_empty() {
-            let _ = skyward_sys::kmsg(&format!(
+            note(&format!(
                 "mtp: SendObjectInfo for {:#x} came with no info at all",
                 cmd.params.first().copied().unwrap_or(0)
             ));
