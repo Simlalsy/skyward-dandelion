@@ -14,6 +14,13 @@ use std::sync::Mutex;
 /// Version of this build, shown on the About page.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Who built this port of Skyward, shown on the About page and in the log
+/// line the recovery writes as it comes up.
+pub const BUILDER: &str = "Simlalsy";
+
+/// Who wrote Skyward itself, the recovery this port carries.
+pub const ORIGINAL_AUTHOR: &str = "kirklin";
+
 const CPU: &str = "/sys/devices/system/cpu";
 const POWER_SUPPLY: &str = "/sys/class/power_supply";
 const SYS_BLOCK: &str = "/sys/class/block";

@@ -7,6 +7,14 @@ use skyward_sys::{bcb, Power};
 use skyward_vab::SnapshotState;
 use std::path::{Path, PathBuf};
 
+/// What `skyward --version` says besides the version: whose port this is and
+/// who wrote the recovery it is a port of. The names mirror `BUILDER` and
+/// `ORIGINAL_AUTHOR` in skyward-info, which cannot be spliced into a literal.
+const CLAP_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (dandelion port by Simlalsy; original Skyward by kirklin)"
+);
+
 #[cfg(target_os = "android")]
 mod backup;
 #[cfg(target_os = "android")]
@@ -49,7 +57,7 @@ mod wipe;
 mod wlan;
 
 #[derive(Parser)]
-#[command(name = "skyward", version, about = "Skyward recovery")]
+#[command(name = "skyward", version, about = "Skyward recovery", long_version = CLAP_VERSION)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -544,6 +552,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     skyward_sys::kmsg(&format!("{nodes} device nodes given the owner their phone describes"))?;
     let props = skyward_info::installed_props(slot)?;
     adopt_installed_version(&props)?;
+    state_identity(&cfg.device.codename);
     // Without logd the phone's own programs still run, and only what they
     // log is lost, so why it did not start goes to the kernel log.
     if let Some(logd) = &cfg.logd
@@ -781,6 +790,31 @@ fn at_the_known_place(name: &str) -> Result<PathBuf> {
 #[cfg(target_os = "android")]
 const BUILD_VERSION: [&str; 3] = ["ro.build.version.release", "ro.build.version.security_patch", "ro.vendor.build.security_patch"];
 
+/// Say in the properties what this image is and who built it, for the phone's
+/// own programs and for anyone reading them with `getprop`. The names under
+/// `ro.skyward` are ours and free; `ro.build.user` and `ro.build.host` belong
+/// to the init that starts us and are refused once it has set them, so those
+/// are only taken when they are still free.
+#[cfg(target_os = "android")]
+fn state_identity(codename: &str) {
+    let said = [
+        ("ro.skyward.builder", skyward_info::BUILDER.to_string()),
+        ("ro.skyward.original_author", skyward_info::ORIGINAL_AUTHOR.to_string()),
+        ("ro.skyward.port", codename.to_string()),
+        ("ro.build.user", skyward_info::BUILDER.to_string()),
+        ("ro.build.host", format!("skyward-{codename}")),
+    ];
+    let mut refused = Vec::new();
+    for (name, value) in said {
+        if let Err(e) = skyward_sys::set_prop(name, &value) {
+            refused.push(format!("{e}"));
+        }
+    }
+    if !refused.is_empty() {
+        let _ = skyward_sys::kmsg(&format!("the build keeps saying {}", refused.join("; ")));
+    }
+}
+
 /// Set each of [`BUILD_VERSION`] to the installed system's value. An earlier
 /// run of the recovery service may have set it already, and init sets such
 /// a property only once.
@@ -827,9 +861,10 @@ fn recovery() -> Result<()> {
         }
         let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
         skyward_sys::kmsg(&format!(
-            "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
+            "{} {} by {} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,
             skyward_info::VERSION,
+            skyward_info::BUILDER,
             message.command,
             message.args,
             request.work

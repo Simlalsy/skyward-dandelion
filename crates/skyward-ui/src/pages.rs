@@ -18,7 +18,7 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
-use skyward_info::{DeviceInfo, VERSION};
+use skyward_info::{BUILDER, DeviceInfo, ORIGINAL_AUTHOR, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::supplicant::Security;
@@ -576,6 +576,8 @@ pub fn specs(cx: &Ctx) -> Frame {
     y = widgets::info_card(&mut c, t, f, y + gap, &[
         (l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}")),
         (l.pick(texts::specs::KERNEL_VERSION), i.kernel.clone()),
+        (l.pick(texts::specs::BUILT_BY), BUILDER.to_string()),
+        (l.pick(texts::specs::ORIGINAL_AUTHOR), ORIGINAL_AUTHOR.to_string()),
     ]);
 
     let mut boot = Vec::new();

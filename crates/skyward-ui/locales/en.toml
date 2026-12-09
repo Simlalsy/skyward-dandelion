@@ -737,6 +737,8 @@ storage_capacity = "Storage capacity"
 codename = "Codename"
 recovery_version = "Recovery version"
 kernel_version = "Kernel version"
+built_by = "Built by"
+original_author = "Original author"
 # The bootloader.
 unlocked = "Unlocked"
 locked = "Locked"
