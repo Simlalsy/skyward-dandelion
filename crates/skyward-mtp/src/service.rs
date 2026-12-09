@@ -279,6 +279,9 @@ fn answer(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, cmd: &Command)
             r.answer(cmd, Some(&data))
         }
         Incoming::File { file, offset, unbounded } => {
+            // Tell the computer the file is ready before its contents come:
+            // its SendObject waits for this answer before starting the data.
+            port.send_response(response::OK, cmd.transaction, &[], &mut stop)?;
             let mut at = offset;
             let came = port.receive(&mut stop, unbounded, &mut |piece| {
                 file.write_all_at(piece, at)?;
@@ -294,10 +297,8 @@ fn answer(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, cmd: &Command)
                     return Err(halt);
                 }
             };
-            match r.received(cmd, outcome) {
-                Some(reply) => reply,
-                None => return Ok(()),
-            }
+            let _ = r.received(cmd, outcome);
+            return Ok(());
         }
         Incoming::Refused(reply) => {
             port.receive(&mut stop, false, &mut |_| Ok(()))?;
