@@ -393,35 +393,8 @@ impl Responder {
         if self.session.is_none() {
             return Incoming::Refused(Reply::code(response::SESSION_NOT_OPEN));
         }
-        if self.sending.is_none() {
-            // The contents come without the info that names them first: take
-            // them into a file of our own making rather than lose the bytes.
-            let made = match self.store.as_mut() {
-                Some(store) => store.path(TOP).and_then(|top| {
-                    let millis = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or_default();
-                    let name = format!("upload-{millis}.bin");
-                    let path = top.join(&name);
-                    match skyward_files::make_file(&path, Ownership::Shared) {
-                        Ok(file) => {
-                            let handle = store.add(TOP, name.into(), false);
-                            note(&format!("mtp: taking a file into {}", path.display()));
-                            Some((handle, path, file))
-                        }
-                        Err(e) => {
-                            note(&format!("mtp: no file for the contents: {e:#}"));
-                            None
-                        }
-                    }
-                }),
-                None => None,
-            };
-            if let Some((handle, path, file)) = made {
-                self.sending = Some(Sending { handle, path, file: Some(file), size: u32::MAX, modified: None });
-            }
-        }
+        // The file SendObjectInfo made waits for the SendObject right after
+        // it; there is nothing to take when the info did not come.
         let Some(sending) = &mut self.sending else {
             return Incoming::Refused(Reply::failed(response::NO_VALID_OBJECT_INFO, "SendObject came with no SendObjectInfo before it"));
         };
