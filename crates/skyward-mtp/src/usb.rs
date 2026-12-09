@@ -816,7 +816,9 @@ impl Port {
                     let (_, buf) = self.reading.take().expect("the command read was under way");
                     let n = self.moved(res)?;
                     if n > 0 {
-                        self.pending = if n > HEADER { buf[HEADER..n].to_vec() } else { Vec::new() };
+                        // What follows a command is its parameters, not the data phase: the data
+                // comes as a container of its own.
+                self.pending.clear();
                 return Ok(Next::Command(buf[..n].to_vec()));
                     }
                 }

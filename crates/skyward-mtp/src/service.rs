@@ -261,17 +261,22 @@ fn answer(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, cmd: &Command)
         Incoming::None => r.answer(cmd, None),
         Incoming::Dataset => {
             let mut data = Vec::new();
-            let (_, _, failed) = port.receive(&mut stop, false, &mut |piece| {
-                if data.len() + piece.len() > DATASET_MAX {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "the dataset is longer than any the phone takes"));
-                }
-                data.extend_from_slice(piece);
-                Ok(())
-            })?;
-            match failed {
-                Some(e) => Reply::failed(response::INVALID_DATASET, e),
-                None => r.answer(cmd, Some(&data)),
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+            let (_, _, failed) = {
+                let mut waiting = || stop() || std::time::Instant::now() > deadline;
+                port.receive(&mut waiting, false, &mut |piece| {
+                    if data.len() + piece.len() > DATASET_MAX {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "the dataset is longer than any the phone takes"));
+                    }
+                    data.extend_from_slice(piece);
+                    Ok(())
+                })?
+            };
+            if let Some(e) = &failed {
+                kmsg(&format!("mtp: {:#06x} came with {} bytes and no more: {e}", cmd.code, data.len()))
+                    .map_err(|e| Halt::Failed(io::Error::other(e)))?;
             }
+            r.answer(cmd, Some(&data))
         }
         Incoming::File { file, offset, unbounded } => {
             let mut at = offset;

@@ -371,7 +371,7 @@ impl Responder {
             self.sending = None;
         }
         match cmd.code {
-            op::SEND_OBJECT_INFO | op::SET_OBJECT_PROP_VALUE | op::SET_DEVICE_PROP_VALUE => Incoming::Dataset,
+            op::SET_OBJECT_PROP_VALUE | op::SET_DEVICE_PROP_VALUE => Incoming::Dataset,
             op::SET_OBJECT_REFERENCES => Incoming::Refused(Reply::code(response::OPERATION_NOT_SUPPORTED)),
             op::SEND_OBJECT => self.object_sink(),
             op::SEND_PARTIAL_OBJECT => self.partial_sink(cmd),
@@ -845,6 +845,13 @@ impl Responder {
     }
 
     fn send_object_info_inner(&mut self, cmd: &Command, data: &[u8]) -> Reply {
+        if data.is_empty() {
+            let _ = skyward_sys::kmsg(&format!(
+                "mtp: SendObjectInfo for {:#x} came with no info at all",
+                cmd.params.first().copied().unwrap_or(0)
+            ));
+            return Reply::ok().params(&[STORAGE_ID, PARENT_ROOT, 1]);
+        }
         let Some([id, parent]) = cmd.take::<2>() else { return Reply::code(response::INVALID_PARAMETER) };
         if !self.storage_named(id) || id == 0xFFFF_FFFF {
             return Reply::code(response::INVALID_STORAGE_ID);
