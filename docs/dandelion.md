@@ -980,3 +980,35 @@ Notes for whoever picks this up:
   and reading the object back returns the full contents.
 - Deleting over MTP was not re-tested: the confirmation dialog blocks the
   Shell verb, and no `0x100b` ever reached the phone.
+
+## 26. A boot race that closed /data (fixed)
+
+On a cold boot of the first build with the kernel MTP port, 解密 answered
+`未能打开 data 分区 / open /dev/binder: No such file or directory (os error 2)`,
+and the kernel log showed:
+
+    clock not set: unmount /skyward/persist: Device or resource busy (os error 16)
+    devices not brought up: mount /dev/block/platform/bootdevice/by-name/persist on /mnt/vendor/persist as ext4 …: Device or resource busy (os error 16)
+
+The chain: the clock step mounts persist at `/skyward/persist` to read the
+time offset, its unmount found the mount busy and left it, and a second mount
+of the same ext4 partition at `/mnt/vendor/persist` then answered EBUSY. That
+failed `bring_up` as a whole, so `prepare_hardware_directory` never ran: no
+`/dev/binderfs`, no `/dev/binder`, and the key work had nowhere to talk to.
+
+Fixes:
+
+- `crates/skyward-sys/src/clock.rs` detaches the mount
+  (`umount_detach`) instead of insisting on a clean unmount.
+- `crates/skyward/src/main.rs` has `at_the_known_place`: when a configured
+  partition is mounted already, what is reachable there is bound to the point
+  the phone's own table names, instead of failing the whole bring-up.
+
+Verified after the fix: `/dev/block/mmcblk0p18 on /mnt/vendor/persist` and
+`binder on /dev/binderfs` with `binder`, `hwbinder`, `vndbinder`; 解密 opens
+`/data` (`… holds f2fs at /data`, `the users whose own files are still closed:
+[]`); a 2 MiB file still copies over MTP and reads back with the same SHA-256.
+
+The clock itself still reports `read persist's time/ats_2: No such file or
+directory` on this phone: its persist carries no `time/ats_2`, so the clock
+comes from the RTC alone. That never blocked anything.
