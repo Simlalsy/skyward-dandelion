@@ -560,7 +560,14 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         mount_firmware(&firmware.partition)?;
     }
     for name in &cfg.partitions.mounted {
-        let at = skyward_block::fstab::mount(name)?;
+        // The step that reads the clock mounts persist before this and can
+        // leave it mounted: the kernel then refuses a second mount of the
+        // same partition with "resource busy". Its files are reachable
+        // through that mount, so show them where the phone's own programs
+        // look for them instead of failing everything that follows.
+        let at = skyward_block::fstab::mount(name).or_else(|e| {
+            at_the_known_place(name).with_context(|| format!("mount {name} as the phone's table says: {e:#}"))
+        })?;
         skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?;
     }
     for path in load_modules(cfg, &cfg.modules.load)? {
@@ -747,6 +754,22 @@ fn mount_firmware(partition: &str) -> Result<()> {
     std::fs::create_dir_all(shown).with_context(|| format!("make {}", shown.display()))?;
     skyward_block::mount::bind(&at, shown)?;
     skyward_sys::kmsg(&format!("{partition} is mounted on {}, shown at {}", at.display(), shown.display()))
+}
+
+/// Where the phone's own table mounts `name`, when the partition is mounted
+/// already at another place: what is reachable there is bound to it, because
+/// the phone's programs look for their files at the table's place. The
+/// kernel refuses a second mount of the same partition while it is mounted.
+#[cfg(target_os = "android")]
+fn at_the_known_place(name: &str) -> Result<PathBuf> {
+    let entry = skyward_block::fstab::partition(name)?.with_context(|| format!("the phone's own table does not mount {name}"))?;
+    let device = skyward_block::fstab::device(&entry)?;
+    let mounted = skyward_block::mount::points_of(skyward_block::devnum(&device)?)?;
+    let Some(shown) = mounted.first() else { return Err(anyhow!("{name} is mounted nowhere")) };
+    let at = PathBuf::from(&entry.mount_point);
+    std::fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+    skyward_block::mount::bind(shown, &at).with_context(|| format!("bind {} to {}", shown.display(), at.display()))?;
+    Ok(at)
 }
 
 /// What the phone's own secure services read to tell the secure world which

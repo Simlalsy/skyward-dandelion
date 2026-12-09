@@ -49,7 +49,11 @@ pub fn set_from_rtc() -> Result<u64> {
             fs::create_dir_all(mount).with_context(|| format!("make {}", mount.display()))?;
             skyward_block::mount::mount_ro(Path::new(PERSIST), mount)?;
             let read = fs::read(mount.join(OFFSET)).with_context(|| format!("read persist's {OFFSET}"));
-            skyward_block::mount::umount(mount)?;
+            // Something may still hold this mount, and a plain unmount then
+            // answers "resource busy"; the reading is done either way, and
+            // a mount that stays would keep the phone's own programs from
+            // mounting persist where they look for it.
+            skyward_block::mount::umount_detach(mount)?;
             read
         }
     };
