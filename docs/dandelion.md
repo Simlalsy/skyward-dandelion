@@ -893,7 +893,10 @@ with its name and size intact, and the inbox is emptied.
 
 ## Known limits on this phone
 
-- **MTP write is not usable.** Windows sends `SendObjectInfo` and then `SendObject`, but never starts the data phase: the device waits about 35 seconds and the host cancels. Both orderings (answer first, answer after the data) were tried on the phone; no byte ever arrives, and `dmesg` shows no gadget error. Fixing it needs evidence from the Windows side.
+- **MTP write works now** (fixed in §25 by binding the kernel's `mtp.gs`
+  function instead of functionfs): files copy from Windows and read back with
+  the same SHA-256. Windows' Shell may show 0 bytes for a new object until the
+  folder is refreshed; the phone's object info is read live from the file.
 - Encryption for the stock Android 11 build is not covered (its key material uses scrypt stretching, which this recovery refuses on purpose).
 - Dual boot, OTA, fastbootd and A/B slot features do not apply: the phone is A-only without slots.
 
@@ -920,4 +923,60 @@ the command packet carrying the file data never appears.
 
 Fixing it means binding `mtp.gs` instead of `ffs.mtp` and talking to the
 kernel driver from user space: a rewrite of Skyward's MTP entry, not a change
-of a few lines.
+of a few lines. That rewrite is done — see §25.
+
+## 25. MTP write fixed: the kernel's own MTP function (`mtp.gs`), not functionfs
+
+The earlier finding stands (the host's data phase never reached a functionfs
+endpoint), and the fix is to let the kernel move the data, the way OrangeFox
+does on this phone.
+
+**What was built**
+
+- `crates/skyward-mtp/src/kernel.rs`: an MTP port over `/dev/mtp_usb`.
+  `read()` hands over the containers the host sent, `write()` sends back,
+  `MTP_RECEIVE_FILE` and `MTP_SEND_FILE_WITH_HEADER` move a file's contents
+  without copying them through the process, and `MTP_SEND_EVENT` raises
+  events. The ioctl numbers are `_IOW('M', n, struct …)` on a 64-bit build:
+  `0x40204D00`/`…01`/`…04` for a 32-byte `mtp_file_range`, `0x40104D03` for a
+  16-byte `mtp_event`.
+- `service.rs` gained a `Port` enum: the kernel port where init made
+  `mtp.gs0`, functionfs everywhere else. The protocol layer (`responder.rs`,
+  `store.rs`) is unchanged — the kernel only moves bytes, containers are still
+  parsed here.
+- `crates/skyward-pack/src/mtp.rc` makes both functions at `on fs`; init binds
+  `mtp.gs0` on `sys.usb.mtp.ready` (set by the kernel port once the node is
+  open) and `ffs.mtp` on `sys.usb.ffs.mtp.ready` as before, so a kernel
+  without `f_mtp` still gets the old path.
+
+**A real bug this uncovered**
+
+`SEND_OBJECT_INFO` was missing from the `Incoming::Dataset` list in
+`responder::incoming`, so the object-info dataset (154 bytes here) was never
+read: the answer carried a made-up handle, and the file was written as
+`/sdcard/upload-<millis>.bin` with an unknown size. It is `Incoming::Dataset`
+now, so the name, size and format come from the object info and the file lands
+under its own name.
+
+**Measured on the phone (2026-12-09)**
+
+    [   50.281482] mtp: SendObjectInfo told 0x10001 for 0xffffffff with 154 bytes answered 0x2001 [65537, 4294967295, 18]
+    [   50.282977] mtp: 0x100d came with 46 bytes
+    [  171.790321] mtp: SendObjectInfo told 0x10001 for 0xffffffff with 150 bytes answered 0x2001 [65537, 4294967295, 19]
+    [  171.844926] mtp: 0x100d came with 2097152 bytes
+
+A 2 MiB file copied from Windows through the same Shell path Explorer uses
+(`CopyHere`) and read back from the phone has the same SHA-256:
+`1A8D02B832115B2F4CB6E3DB25776D43AC7FA53714D2BE8F42E45FD09C8CEDE2`.
+
+Notes for whoever picks this up:
+
+- `SendObject`'s contents still only arrive after the object info did: the
+  `receive_file` path writes the bytes that came with the header, then asks the
+  kernel for the rest with `MTP_RECEIVE_FILE` (`length` 0xFFFFFFFF when the
+  size is not known beforehand).
+- Windows' Shell reports 0 bytes for a new object until the folder is
+  refreshed; the phone reads the size live from the file with `fs::metadata`,
+  and reading the object back returns the full contents.
+- Deleting over MTP was not re-tested: the confirmation dialog blocks the
+  Shell verb, and no `0x100b` ever reached the phone.

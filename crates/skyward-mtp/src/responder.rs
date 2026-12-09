@@ -371,7 +371,7 @@ impl Responder {
             self.sending = None;
         }
         match cmd.code {
-            op::SET_OBJECT_PROP_VALUE | op::SET_DEVICE_PROP_VALUE => Incoming::Dataset,
+            op::SEND_OBJECT_INFO | op::SET_OBJECT_PROP_VALUE | op::SET_DEVICE_PROP_VALUE => Incoming::Dataset,
             op::SET_OBJECT_REFERENCES => Incoming::Refused(Reply::code(response::OPERATION_NOT_SUPPORTED)),
             op::SEND_OBJECT => self.object_sink(),
             op::SEND_PARTIAL_OBJECT => self.partial_sink(cmd),
