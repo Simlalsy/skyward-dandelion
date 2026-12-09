@@ -16,4 +16,5 @@ under the same GPL-3.0 licence, and every upstream commit is kept in this
 repository's history with its original author and date.
 
 The port's engineering record, including what was verified on real hardware
-and what is still missing, is in docs/dandelion.md.
+and what is still missing, is in docs/dandelion.md (English) and
+docs/dandelion.zh-CN.md (Chinese).

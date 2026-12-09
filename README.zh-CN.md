@@ -9,7 +9,7 @@ recovery，基于 [kirklin/skyward](https://github.com/kirklin/skyward)——一
 recovery。
 
 **[下载最新镜像](https://github.com/Simlalsy/skyward-dandelion/releases)** ·
-[移植过程中解决了什么](docs/dandelion.md)
+[移植过程中解决了什么](docs/dandelion.zh-CN.md)
 
 ## 本机可用的功能
 
@@ -49,4 +49,4 @@ recovery。
 **[kirklin](https://github.com/kirklin)** 及其贡献者编写；本仓库保留全部上游提交及其原始作者与日期。
 
 移植改动同样以 **GPL-3.0** 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。工程记录（包括实机
-实测数据）在 [docs/dandelion.md](docs/dandelion.md)。
+实测数据）在 [docs/dandelion.zh-CN.md](docs/dandelion.zh-CN.md)。
