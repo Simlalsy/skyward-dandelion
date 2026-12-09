@@ -163,6 +163,10 @@ impl Port {
                 buf.truncate(n);
                 Ok(Some(buf))
             }
+            // The phone's signal broke the wait for the computer: nothing the
+            // computer sent is lost, and the thread takes in what the phone
+            // asked before it reads again.
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(Halt::Aborted(e)),
             Err(e) => Err(halt(e)),
         }
     }

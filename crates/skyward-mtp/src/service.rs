@@ -1,4 +1,4 @@
-﻿//! Serving MTP on a thread of its own: the function's endpoints, the
+//! Serving MTP on a thread of its own: the function's endpoints, the
 //! responder answering the computer over the storage offered, and what the
 //! phone asks of the thread meanwhile.
 
@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::os::unix::io::RawFd;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -31,6 +31,31 @@ const GIVE_BACK: Duration = Duration::from_secs(10);
 
 /// How long init may take to hand the port to adb alone.
 const PORT_SWITCH: Duration = Duration::from_secs(5);
+
+/// The signal the phone pokes the MTP thread with when it must hear it: the
+/// kernel's own MTP function keeps the thread waiting for the computer
+/// inside the kernel, where nothing this side writes wakes it.
+const SIGNAL: libc::c_int = libc::SIGUSR1;
+
+/// The handler of that signal: it only breaks the wait it falls on, so the
+/// thread tells it apart from what it read.
+extern "C" fn nothing(_: libc::c_int) {}
+
+/// Let that signal break the wait it falls on, once. Without `SA_RESTART`
+/// the read that waits for the computer ends with `EINTR`, and the thread
+/// goes back to take in what the phone said.
+fn let_signals_break_the_wait() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = nothing as *const () as usize;
+        action.sa_flags = 0;
+        unsafe {
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(SIGNAL, &action, std::ptr::null_mut());
+        }
+    });
+}
 
 /// How the function is served: on the endpoints this process holds, or on
 /// the kernel's own MTP function, which moves the files itself.
@@ -201,6 +226,9 @@ pub struct Service {
     messages: Teller<Message>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Result<()>>>,
+    /// The thread, for the signal that breaks the kernel's waiting; nothing
+    /// is poked before the thread says which it is.
+    tid: Arc<AtomicI32>,
     /// The property init waits on before binding the function served here.
     ready: &'static str,
 }
@@ -215,9 +243,15 @@ impl Service {
         let stop = Arc::new(AtomicBool::new(false));
         let responder = Responder::new(device, zone, stop.clone());
         let mail = Mailbox { asked, pending: VecDeque::new(), stop: stop.clone() };
+        let_signals_break_the_wait();
+        let tid = Arc::new(AtomicI32::new(0));
+        let mine = tid.clone();
         let thread = thread::Builder::new()
             .name("mtp".into())
             .spawn(move || {
+                // Where the phone's signal finds this thread, before it can
+                // wait on the computer.
+                mine.store(unsafe { libc::syscall(libc::SYS_gettid) } as i32, Ordering::Relaxed);
                 let mut port = port;
                 let served = serve(&mut port, responder, mail);
                 if let Err(e) = &served {
@@ -235,7 +269,7 @@ impl Service {
                 served
             })
             .context("start the MTP thread")?;
-        Ok(Service { messages, stop, thread: Some(thread), ready })
+        Ok(Service { messages, stop, thread: Some(thread), tid, ready })
     }
 
     /// Whether the thread still serves; one that failed says why once
@@ -246,7 +280,18 @@ impl Service {
 
     fn send(&self, message: Message) -> Result<()> {
         ensure!(self.messages.tell(message), "the MTP thread has ended");
+        self.poke();
         Ok(())
+    }
+
+    /// Poke the thread, which may be waiting for the computer inside the
+    /// kernel, where the wake pipe is not read: the signal ends that wait
+    /// without losing what the computer sent.
+    fn poke(&self) {
+        let tid = self.tid.load(Ordering::Relaxed);
+        if tid > 0 {
+            unsafe { libc::syscall(libc::SYS_tgkill, libc::getpid(), tid as libc::c_int, SIGNAL) };
+        }
     }
 
     /// Offer `storage`, or none. Once this returns, nothing the computer
