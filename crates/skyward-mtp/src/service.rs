@@ -282,12 +282,16 @@ fn answer(port: &mut Port, r: &mut Responder, mail: &mut Mailbox, cmd: &Command)
             // Tell the computer the file is ready before its contents come:
             // its SendObject waits for this answer before starting the data.
             port.send_response(response::OK, cmd.transaction, &[], &mut stop)?;
+            kmsg(&format!("mtp: {:#06x} answered before its contents come", cmd.code))
+                .map_err(|e| Halt::Failed(io::Error::other(e)))?;
             let mut at = offset;
             let came = port.receive(&mut stop, unbounded, &mut |piece| {
                 file.write_all_at(piece, at)?;
                 at += piece.len() as u64;
                 Ok(())
             });
+            kmsg(&format!("mtp: {:#06x} came with {} bytes", cmd.code, at.saturating_sub(offset)))
+                .map_err(|e| Halt::Failed(io::Error::other(e)))?;
             drop(file);
             let outcome = match came {
                 Ok((_, n, None)) => Received::Done(n),

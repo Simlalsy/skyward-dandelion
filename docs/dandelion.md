@@ -876,3 +876,17 @@ Android
 「高级 → 终端」页面正常：提示符 `dandelion:/ #`，输入 `ls /sdcard` 输出 13 个真实目录（Alarms/Android/Audiobooks/DCIM/Documents/Download/Movies/Music/Notifications/Pictures/Podcasts/Recordings/Ringtones），下方有 Esc/Tab/Ctrl/方向键与软键盘。
 
 至此 §23 表格中的「终端」一项由 ⬜ 改为 ✅，全部功能均有实机证据。
+## Getting files onto the phone without MTP
+
+The computer's MTP driver sends SendObjectInfo and then never starts the
+SendObject data phase (it cancels after about 35 seconds, and neither
+answering first nor waiting changes that). Until that is solved, files go in
+through a plain tmpfs directory:
+
+    adb push some-file.zip /tmp/skyward-import/
+    # then tap 解密 (decrypt) on the phone
+
+The recovery copies everything in `/tmp/skyward-import` into the internal
+storage as soon as it opens it, from the process that holds the file based
+encryption key. Verified on the device: the file arrives under `/sdcard`
+with its name and size intact, and the inbox is emptied.

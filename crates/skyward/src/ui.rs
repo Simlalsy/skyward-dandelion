@@ -374,6 +374,34 @@ fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
 
 /// Whether the data partition is the one mounted at /data rather than a folder
 /// of the root filesystem standing in for it while it is still shut.
+/// Files pushed to `/tmp/skyward-import` while the phone was locked come into
+/// the internal storage now, from the process that holds its key.
+fn import_pushed() -> Result<()> {
+    let from = std::path::Path::new("/tmp/skyward-import");
+    if !from.is_dir() {
+        return Ok(());
+    }
+    let into = std::path::Path::new("/sdcard");
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        match std::fs::copy(&path, into.join(&name)) {
+            Ok(bytes) => {
+                let _ = skyward_sys::kmsg(&format!("skyward: {name:?} came in, {bytes} bytes"));
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("skyward: {name:?} stayed where it was: {e}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn data_open() -> bool {
     let same = |a: &str, b: &str| match (fs::metadata(a), fs::metadata(b)) {
         (Ok(one), Ok(other)) => Ok(one.dev() == other.dev()),
@@ -2432,6 +2460,7 @@ impl Pages<'_> {
                 // a session the computer opened while it was shut knows of no
                 // storage, and every command after it is refused.
                 self.offer_storage(now)?;
+                import_pushed()?;
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;
