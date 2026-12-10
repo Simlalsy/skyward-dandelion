@@ -568,6 +568,7 @@ const FS_IOC_GET_ENCRYPTION_POLICY_EX: libc::c_int = 0xc009_6616_u32 as libc::c_
 
 /// An attribute as a record names and holds it: as it is where the record can
 /// carry it, and in hex where it cannot.
+#[cfg(any(test, target_os = "android"))]
 fn attribute_record(name: &str, value: &[u8]) -> (String, Vec<u8>) {
     if name.contains(['\n', '=']) || value.contains(&b'\n') {
         (format!("{XATTR_HEX}{}", hex(name.as_bytes())), hex(value).into_bytes())
@@ -586,6 +587,7 @@ fn attribute_recorded(key: &str, value: &[u8]) -> Option<(String, Vec<u8>)> {
 }
 
 /// `bytes` as hex, in lower case.
+#[cfg(any(test, target_os = "android"))]
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(bytes.len() * 2);
