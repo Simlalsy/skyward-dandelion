@@ -902,6 +902,8 @@ with its name and size intact, and the inbox is emptied.
   that property, not of the phone: `System.Size` and Explorer's own column
   carry the file's real size.
 - Encryption for the stock Android 11 build is not covered (its key material uses scrypt stretching, which this recovery refuses on purpose).
+- `adb sideload` of a zip with an install script waits for the swipe on the
+  phone: the computer prints nothing until then (§32).
 - Dual boot, OTA, fastbootd and A/B slot features do not apply: the phone is A-only without slots.
 
 ## Why MTP write does not work here (root cause)
@@ -1098,16 +1100,24 @@ fails to say it is ready, logs `logd not started, and kept off`, and leaves it
 off. The installed system's own `logd` was tried with its own libraries and
 segfaulted under the recovery's linker, so running that instead is not a fix.
 
-## 32. `adb sideload` of a short package hung the phone
+## 32. `adb sideload` of a script zip waits for the swipe
 
-A 491-byte zip never installed. `adb sideload` sent the package and then waited
-for a block request that never came, while the recovery sat in `fetch` waiting
-for a whole 65536-byte block whose other 65045 bytes do not exist. The
-computer's own trace said it plainly: the host opens
-`sideload-host:491:65536`, sends 491 bytes, and reads 8 bytes forever.
+A 491-byte zip seemed to hang. The computer's trace: it opened
+`sideload-host:491:65536`, sent all 491 bytes, then read 8 bytes forever. The
+phone had what it needed — the package fits in one block — and the installer
+had identified it as a zip with an install script, so it sent `Event::Script`
+and waited for `Command::Install`: the same 「滑动以安装」(swipe to install)
+page a package from internal storage shows. Until someone swipes, the recovery
+asks the computer for no further blocks, and `adb sideload` prints nothing.
 
-`Connection::fetch` now takes the block's length from the offer the computer
-made (`Offer::block_len`), zeroes the rest of the block instead of waiting for
-it, and the rescue path sets the same offer. While the bug was there the phone
-had to be rebooted by hand: its sideload server was inside that read, so `adb`
-saw only `offline`.
+While that wait is pending, the sideload server holds the phone's adb function,
+so `adb devices` shows `sideload` (then `offline` once the host gives up) and
+there is no shell: the phone only comes back when the page is left or the phone
+is restarted. That is what made the run look like a dead device.
+
+`Connection::fetch` now takes a block's length from the offer the computer made
+(`Offer::block_len`) rather than from the slice it was handed, so a caller that
+passes a whole block never waits for bytes past the package's end, and the
+rescue path sets the same offer; the unit test drives a short first block
+through `sideload-host:491:65536`. The FUSE reader already slices to
+`block_len`, so this is a guard, not the cause of the wait above.

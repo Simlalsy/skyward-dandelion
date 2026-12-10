@@ -890,6 +890,7 @@ recovery 一打开内部存储，就由持有基于文件的加密密钥的那�
 
 - **MTP 双向可用**（§25 说明后端如何绑定，§28 是实测记录）：文件可从 Windows 复制，读回时 SHA-256 相同；删除也能到达手机；磁盘装不下的名字会按「名字不合法」拒绝。Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0——那是该属性自己的怪癖，不是手机的问题：`System.Size` 与 Explorer 自己的列取的是文件真实大小。
 - 出厂 Android 11 构建的加密不在覆盖范围内（它的密钥材料使用 scrypt 拉伸，本 recovery 有意拒绝）。
+- 带安装脚本的 zip 走 `adb sideload` 时，要在手机上滑动确认，此前电脑侧不会有任何输出（§32）。
 - 双系统启动、OTA、fastbootd 与 A/B 槽位特性均不适用：这台手机是 A-only，没有槽位。
 
 ## 为什么这里 MTP 写入不通（根因）
@@ -992,8 +993,10 @@ MTP 允许 255 个 UTF-16 单元，而这里的文件系统只收 255 字节。2
 
 recovery 的 `logd` 来自出厂 ramdisk，需要 `libaed.so`，而任何已挂载的分区都没有这个库；`init` 于是每五秒重启它一次，永远如此（`init.svc.logd` 显示 `restarting`）。现在 recovery 在它迟迟不报就绪后停掉该服务，记录 `logd not started, and kept off`，并让它保持关闭。也试过用安装系统自带的 `logd` 配它自己的库，结果在 recovery 的 linker 下段错误，所以换一个跑并不是解法。
 
-## 32. 短包 `adb sideload` 把手机卡死
+## 32. 带脚本的 zip 走 `adb sideload` 时在等一次滑动
 
-一个 491 字节的 zip 始终装不进去。`adb sideload` 把包发完之后就等一个永远不会到来的块请求，而 recovery 正卡在 `fetch` 里等一个完整的 65536 字节块——其余 65045 字节并不存在。电脑侧自己的 trace 说得很清楚：主机打开 `sideload-host:491:65536`，发送 491 字节，然后永远在读 8 字节。
+一个 491 字节的 zip 看起来是卡死了。电脑侧的 trace 是：打开 `sideload-host:491:65536`，把 491 字节全部发完，然后就一直读那 8 字节。而手机这边其实已经拿到了需要的东西——整个包就一个块——并且安装器已识别出它是带安装脚本的 zip，于是发出 `Event::Script` 并等待 `Command::Install`：正是从内部存储安装时出现的那个「滑动以安装」页面。在有人滑动之前，recovery 不会再向电脑要块，`adb sideload` 也就什么都不打印。
 
-`Connection::fetch` 现在按电脑给出的 offer 取块长（`Offer::block_len`），块里剩下的部分补零而不是继续等；rescue 路径也设置同一个 offer。这个 bug 存在期间，手机只能手动重启：它的 sideload 服务正陷在那次 read 里，所以 `adb` 只看到 `offline`。
+等待期间，sideload 服务占着手机的 adb 功能，所以 `adb devices` 显示 `sideload`（主机放弃后变成 `offline`），也没有 shell：只有离开该页面或重启手机，手机才会回来。这就是那次看起来像设备死掉的原因。
+
+`Connection::fetch` 现在从电脑给出的 offer 取块长（`Offer::block_len`），而不是用调用方递来的切片长度，因此把整块递进来的调用方永远不会为包末尾之外的字节等待；rescue 路径也设置同一个 offer；单测用 `sideload-host:491:65536` 驱动了一个短的首块。FUSE 读取本来就已经按 `block_len` 切好，所以这只是个保护，并不是上面那次等待的原因。
