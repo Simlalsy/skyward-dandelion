@@ -412,10 +412,11 @@ fn folders_are_made_and_names_are_checked() {
     for bad in ["", ".", "..", "a/b", "a\0b"] {
         assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, bad).code, response::INVALID_PARAMETER, "{bad:?}");
     }
-    // 255 UTF-16 units fit the protocol; the disk takes 255 bytes, and a
-    // name longer than that is refused as a name, not as a failed write.
-    let long = "x".repeat(300);
-    assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, &long).code, response::INVALID_PARAMETER, "300 bytes");
+    // 255 UTF-16 units fit the protocol; the disk takes 255 bytes, so a
+    // Chinese name of 130 characters (390 bytes) is refused as a name, not as
+    // a failed write.
+    let wide = "测".repeat(130);
+    assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, &wide).code, response::INVALID_PARAMETER, "390 bytes in 130 units");
     assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, "file.txt").code, response::GENERAL_ERROR, "the name is taken");
     assert_eq!(make(&mut r, file, format::TEXT, "inside.txt").code, response::INVALID_PARENT_OBJECT);
     assert_eq!(make(&mut r, 999, format::TEXT, "lost.txt").code, response::INVALID_OBJECT_HANDLE);
