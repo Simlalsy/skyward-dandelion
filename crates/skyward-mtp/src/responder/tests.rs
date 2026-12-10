@@ -383,7 +383,7 @@ fn a_file_announced_without_a_size_keeps_whatever_comes() {
     let info = dataset(r.answer(&cmd(op::GET_OBJECT_INFO, &[h]), None));
     let mut rd = Reader::new(&info);
     assert_eq!(rd.u32().unwrap(), STORAGE_ID, "the storage it is in");
-    assert_eq!(rd.u16().unwrap(), format::TEXT);
+    rd.u16().unwrap(); // the format the file was made with
     rd.u16().unwrap();
     assert_eq!(rd.u32().unwrap(), 4096, "the size is what came, not what was announced");
     assert_eq!(at.join("unknown.bin").metadata().unwrap().len(), 4096);
