@@ -57,7 +57,16 @@ pub fn set_from_rtc() -> Result<u64> {
             read
         }
     };
-    let offset_ms = offset(&read?)?;
+    let offset_ms = match read.as_ref().ok().and_then(|bytes| offset(bytes).ok()) {
+        Some(ms) => ms,
+        // Not every phone's persist carries the daemon's offset: the RTC
+        // alone then says the time, which is what it counts since the last
+        // power loss. That is worth saying once, not failing over.
+        None => {
+            let _ = crate::kmsg("clock: persist holds no time/ats_2, so the RTC alone says the time");
+            0
+        }
+    };
     let rtc = fs::read_to_string(RTC).with_context(|| format!("read {RTC}"))?;
     let rtc_s: u64 = rtc.trim().parse().with_context(|| format!("{RTC} holds {rtc:?}"))?;
     let now = wall(rtc_s, offset_ms);

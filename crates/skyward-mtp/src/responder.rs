@@ -438,6 +438,12 @@ impl Responder {
                 Some(Reply::failed(response::INCOMPLETE_TRANSFER, format!("{n} bytes came of the {} announced", sending.size)))
             }
             Received::Done(_) => {
+                // The computer keeps what the object info said before the
+                // contents came: tell it that the object changed, so that it
+                // asks for the size the file has now.
+                if let Some(store) = &mut self.store {
+                    store.touched(sending.handle);
+                }
                 return Some(match sending.modified.map(|at| set_modified(&sending.path, at)) {
                     Some(Err(e)) => Reply::failed(response::GENERAL_ERROR, format!("give {} its time: {e}", sending.path.display())),
                     _ => Reply::ok(),

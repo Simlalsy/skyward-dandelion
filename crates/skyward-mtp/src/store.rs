@@ -252,6 +252,13 @@ impl Store {
         std::mem::take(&mut self.found)
     }
 
+    /// What this side just wrote, told to the computer as a change it did
+    /// not make itself: it keeps the object info it read before the
+    /// contents came, so the size it shows is the one from then.
+    pub fn touched(&mut self, handle: u32) {
+        self.found.push(Change::Written(handle));
+    }
+
     fn apply(&mut self, raw: Raw) {
         match raw {
             // The system lost changes: every folder followed is read again.

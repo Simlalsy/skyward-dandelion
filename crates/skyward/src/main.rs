@@ -891,7 +891,7 @@ fn recovery() -> Result<()> {
         // real time, so a failure goes to the kernel log.
         #[cfg(target_os = "android")]
         match skyward_sys::clock::set_from_rtc() {
-            Ok(ms) => skyward_sys::kmsg(&format!("clock set to {} ms from the RTC and persist", ms))?,
+            Ok(ms) => skyward_sys::kmsg(&format!("clock set to {ms} ms"))?,
             Err(e) => skyward_sys::kmsg(&format!("clock not set: {e:#}"))?,
         }
         // The kernel starts every core at its top frequency, and keeps idle

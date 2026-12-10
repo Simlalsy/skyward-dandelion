@@ -407,7 +407,12 @@ fn session(port: &mut Port, r: &mut Responder, mail: &mut Mailbox) -> Result<End
             Err(Halt::Disconnected) => return Ok(Ended::Disconnected),
             // A read the bus broke off is started again.
             Err(Halt::Aborted(e)) => {
-                kmsg(&format!("mtp: reading a command broke off: {e}"))?;
+                // The phone's own signal ends a read that was waiting for the
+                // computer: nothing failed and nothing is lost, so only a
+                // break the phone did not cause is worth saying.
+                if e.kind() != io::ErrorKind::Interrupted {
+                    kmsg(&format!("mtp: reading a command broke off: {e}"))?;
+                }
                 continue;
             }
             Err(Halt::Failed(e)) => return Err(e).context("read a command"),
@@ -441,6 +446,11 @@ fn session(port: &mut Port, r: &mut Responder, mail: &mut Mailbox) -> Result<End
         mail.collect();
         if attend(port, r, mail, transaction)? {
             return Ok(Ended::Stop);
+        }
+        // What other programs changed and what this side wrote, told as it
+        // comes rather than only when the folders followed wake the thread.
+        for e in r.changes() {
+            port.event(e.code, transaction, e.param)?;
         }
     }
 }
