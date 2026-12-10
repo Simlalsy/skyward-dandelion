@@ -322,11 +322,14 @@ pub struct Connection<L> {
     version: u32,
     banner: Vec<u8>,
     stream: Option<Stream>,
+    /// What the computer offered to send, whose size says where the
+    /// package's last, short block ends.
+    package: Option<Offer>,
 }
 
 impl<L: Link> Connection<L> {
     pub fn new(link: L, banner: Vec<u8>) -> Connection<L> {
-        Connection { link, inbox: Vec::new(), chunk: vec![0; READ_CHUNK], version: VERSION, banner, stream: None }
+        Connection { link, inbox: Vec::new(), chunk: vec![0; READ_CHUNK], version: VERSION, banner, stream: None, package: None }
     }
 
     /// The endpoints back, once the connection is done with.
@@ -391,6 +394,7 @@ impl<L: Link> Connection<L> {
         loop {
             match self.accept_service()? {
                 (Service::SideloadHost(offer), remote) => {
+                    self.package = Some(offer);
                     self.stream = Some(Stream { remote, writable: true });
                     self.send(&Packet::new(OKAY, LOCAL_ID, remote, []))?;
                     return Ok(offer);
@@ -432,6 +436,12 @@ impl<L: Link> Connection<L> {
     pub fn take(&mut self, remote: u32) -> Result<(), Error> {
         self.stream = Some(Stream { remote, writable: true });
         self.send(&Packet::new(OKAY, LOCAL_ID, remote, []))
+    }
+
+    /// What the computer offered to send, so that the package's last block
+    /// is read as long as it is, and not as long as a block.
+    pub fn expecting(&mut self, offer: Offer) {
+        self.package = Some(offer);
     }
 
     /// Say `data` on the stream and close it, which is how a service that
@@ -497,23 +507,34 @@ impl<L: Link> Connection<L> {
     }
 
     /// Ask the computer for block `index` and read it into `out`, which is
-    /// as long as the block.
+    /// as long as the block. A package whose size is not a whole number of
+    /// blocks ends in a short one, which is all the computer sends: the rest
+    /// of `out` is left as zeroes rather than waited for.
     pub fn fetch(&mut self, index: u64, out: &mut [u8]) -> Result<(), Error> {
+        let want = match self.package {
+            Some(offer) => {
+                let start = index.saturating_mul(u64::from(offer.block_size));
+                let left = offer.size.saturating_sub(start).min(u64::from(offer.block_size));
+                usize::try_from(left).unwrap_or(usize::MAX).min(out.len())
+            }
+            None => out.len(),
+        };
         self.write_stream(format!("{index:08}").as_bytes())?;
         let mut got = 0;
-        while got < out.len() {
+        while got < want {
             match self.incoming()? {
                 Incoming::Ready => self.mark_writable(),
                 Incoming::Data(data) => {
                     let end = got + data.len();
-                    if end > out.len() {
-                        return Err(Error::Protocol(format!("block {index}: {end} bytes for {}", out.len())));
+                    if end > want {
+                        return Err(Error::Protocol(format!("block {index}: {end} bytes for {want}")));
                     }
                     out[got..end].copy_from_slice(&data);
                     got = end;
                 }
             }
         }
+        out[want..].fill(0);
         Ok(())
     }
 
@@ -639,5 +660,61 @@ mod tests {
         assert!(Offer { size: 0, block_size: 65536 }.check().is_err());
         assert!(Offer { size: 10, block_size: 512 }.check().is_err());
         assert!(Offer { size: 65536 * (MAX_BLOCKS + 1), block_size: 65536 }.check().is_err());
+    }
+
+    /// A link that gives the device the packets the computer would send, and
+    /// keeps what the device writes back.
+    struct Wire {
+        feed: Vec<u8>,
+        at: usize,
+        written: Vec<u8>,
+    }
+
+    impl Wire {
+        /// The packets a computer sends to hand over `package`, served in
+        /// `block`-byte blocks.
+        fn sending(package: &[u8], block: u32) -> Wire {
+            let open = format!("sideload-host:{}:{block}\0", package.len());
+            let packets = [
+                Packet::new(CNXN, VERSION, MAX_PAYLOAD, b"sideload::".to_vec()),
+                Packet::new(OPEN, LOCAL_ID, 0, open.into_bytes()),
+                Packet::new(WRTE, LOCAL_ID, LOCAL_ID, package.to_vec()),
+            ];
+            let mut feed = Vec::new();
+            for p in packets {
+                feed.extend_from_slice(&p.header(VERSION));
+                feed.extend_from_slice(&p.payload);
+            }
+            Wire { feed, at: 0, written: Vec::new() }
+        }
+    }
+
+    impl Link for Wire {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.at >= self.feed.len() {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted));
+            }
+            let n = (self.feed.len() - self.at).min(buf.len());
+            buf[..n].copy_from_slice(&self.feed[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+
+        fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
+            self.written.extend_from_slice(data);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_last_block_is_only_as_long_as_what_is_left_of_the_package() {
+        let package = vec![7u8; 491];
+        let mut conn = Connection::new(Wire::sending(&package, 65536), banner(SIDELOAD, "ishtar", "2304FPN6DC", "ishtar"));
+        let offer = conn.accept().expect("the computer opened a sideload");
+        assert_eq!(offer.size, 491);
+        let mut block = vec![0u8; 65536];
+        conn.fetch(0, &mut block).expect("the whole package is its first block");
+        assert_eq!(&block[..491], &package[..]);
+        assert!(block[491..].iter().all(|b| *b == 0), "no bytes were invented for the rest of the block");
     }
 }

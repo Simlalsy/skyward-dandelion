@@ -42,8 +42,8 @@ project's work; its features are documented in
 - **`ro.build.user` / `ro.build.host`.** The vendor's `init` sets them once; the recovery reports
   its own build information in `ro.skyward.*` instead.
 - **Clock.** This phone's `persist` has no `time/ats_2`, so the clock comes from the RTC alone.
-- **MTP refresh.** Events are sent when objects change, but Windows may still show a new object's
-  size as 0 until it refreshes the folder.
+- **MTP size in Shell COM.** Windows' Shell `Size` property reads 0 for every MTP object; `System.Size`
+  and Explorer's own column show the file's real size.
 - **Untested.** OTG drives and microSD cards were not exercised (no hardware at hand).
 
 ## Attribution and licence

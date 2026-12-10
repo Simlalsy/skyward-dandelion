@@ -39,7 +39,8 @@ recovery。
 - **`ro.build.user` / `ro.build.host`。** 厂商 `init` 只写一次；recovery 改用自己的 `ro.skyward.*`
   属性报告构建信息。
 - **时钟。** 本机 `persist` 没有 `time/ats_2`，时钟只能取自 RTC。
-- **MTP 刷新。** 对象变化时会发送事件，但 Windows 可能仍把新对象的大小显示为 0，直到刷新目录。
+- **Shell 里的 MTP 大小。** Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0；`System.Size` 与
+  Explorer 自己的列显示文件的真实大小。
 - **未测试。** OTG U 盘与 microSD 卡（手头没有硬件）。
 
 ## 署名与许可

@@ -342,6 +342,7 @@ fn rescue(ctx: &mut Context) -> Outcome {
         let served = match service {
             Service::RescueInstall(offer) => match conn.take(remote) {
                 Ok(()) => {
+                    conn.expecting(offer);
                     let (outcome, back) = receive(ctx, conn, offer, true);
                     conn = back;
                     ctx.send(Event::Done(outcome.clone()));

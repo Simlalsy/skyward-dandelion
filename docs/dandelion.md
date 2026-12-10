@@ -895,10 +895,12 @@ with its name and size intact, and the inbox is emptied.
 
 ## Known limits on this phone
 
-- **MTP write works now** (fixed in §25 by binding the kernel's `mtp.gs`
-  function instead of functionfs): files copy from Windows and read back with
-  the same SHA-256. Windows' Shell may show 0 bytes for a new object until the
-  folder is refreshed; the phone's object info is read live from the file.
+- **MTP works both ways** (§25 says how the backend is bound, §28 what was
+  measured): files copy from Windows and read back with the same SHA-256,
+  deletions reach the phone, and a name the disk cannot take is refused as a
+  name. Windows' Shell `Size` property reads 0 for MTP objects — a quirk of
+  that property, not of the phone: `System.Size` and Explorer's own column
+  carry the file's real size.
 - Encryption for the stock Android 11 build is not covered (its key material uses scrypt stretching, which this recovery refuses on purpose).
 - Dual boot, OTA, fastbootd and A/B slot features do not apply: the phone is A-only without slots.
 
@@ -977,11 +979,12 @@ Notes for whoever picks this up:
   `receive_file` path writes the bytes that came with the header, then asks the
   kernel for the rest with `MTP_RECEIVE_FILE` (`length` 0xFFFFFFFF when the
   size is not known beforehand).
-- Windows' Shell reports 0 bytes for a new object until the folder is
-  refreshed; the phone reads the size live from the file with `fs::metadata`,
-  and reading the object back returns the full contents.
-- Deleting over MTP was not re-tested: the confirmation dialog blocks the
-  Shell verb, and no `0x100b` ever reached the phone.
+- Windows' Shell `Size` property reads 0 for every MTP object, old ones
+  included; `System.Size` and Explorer's size column read the real size, which
+  the phone answers live with `fs::metadata`. Sending `ObjectInfoChanged` after
+  the contents arrive makes a fresh object's size right at once.
+- Deleting works: `DeleteObject` (`0x100b`) answered `0x2001` twice, and both
+  objects left the listing.
 
 ## 26. A boot race that closed /data (fixed)
 
@@ -1046,3 +1049,65 @@ Measured on the phone: selecting a zip while MTP was serving printed
 `install: Ran { wipe_cache: false }`; the storage was offered again after it
 and a file copied over MTP straight afterwards. 备份 and 恢复 go through the
 same handoff and no longer print the message either.
+
+## 28. MTP measured: transfer, delete, edges, and what Windows shows
+
+With the kernel's `mtp.gs` function serving on this phone:
+
+- a 2 MiB file copied from Windows read back with SHA-256
+  `1A8D02B832115B2F4CB6E3DB25776D43AC7FA53714D2BE8F42E45FD09C8CEDE2`
+- an empty file, a Chinese name and a two-level folder all arrived and read
+  back as they went
+- a 298-byte name was refused (in §29's terms, `INVALID_PARAMETER`)
+- `DeleteObject` (`0x100b`) answered `0x2001` twice, and both objects and their
+  files went
+- Windows' Shell `Size` property reads 0 for every MTP object, old ones
+  included; its `System.Size` extended property reads 33 and 46 bytes for the
+  same files, which is what the phone answered live from `fs::metadata`, and
+  that is what Explorer's size column shows
+- when the contents of a `SendObject` have arrived, the object is marked
+  changed, and what changed is told to the computer after every command, not
+  only when the folders followed wake the thread
+
+## 29. A name the disk cannot take is refused as a name
+
+MTP allows 255 UTF-16 units; the filesystems here take 255 bytes. A name of
+298 ASCII bytes fits the protocol and not the disk, and came back as
+`GENERAL_ERROR`. The length is now checked before anything is made, a name
+carrying a NUL is refused with the others (`.`, `..`, anything with `/`), and
+an `ENAMETOOLONG` or `EILSEQ` from the filesystem maps to
+`INVALID_PARAMETER`.
+
+## 30. The clock when persist holds no offset, and a quieter log
+
+This phone's `persist` carries no `time/ats_2`: the offset read failed and the
+clock was left unset altogether. It now falls back to the RTC alone and says
+so once: `clock: persist holds no time/ats_2, so the RTC alone says the time`,
+then `clock set to … ms`.
+
+The signal that ends the kernel's wait (§27) breaks a read on every message.
+That `EINTR` is what the design asks for, and the session no longer reports it
+as a broken read.
+
+## 31. logd is kept off where it cannot link
+
+The recovery's `logd` comes from the stock ramdisk and wants `libaed.so`, which
+no mounted partition carries; `init` restarted it every five seconds forever
+(`init.svc.logd` read `restarting`). The recovery now stops the service once it
+fails to say it is ready, logs `logd not started, and kept off`, and leaves it
+off. The installed system's own `logd` was tried with its own libraries and
+segfaulted under the recovery's linker, so running that instead is not a fix.
+
+## 32. `adb sideload` of a short package hung the phone
+
+A 491-byte zip never installed. `adb sideload` sent the package and then waited
+for a block request that never came, while the recovery sat in `fetch` waiting
+for a whole 65536-byte block whose other 65045 bytes do not exist. The
+computer's own trace said it plainly: the host opens
+`sideload-host:491:65536`, sends 491 bytes, and reads 8 bytes forever.
+
+`Connection::fetch` now takes the block's length from the offer the computer
+made (`Offer::block_len`), zeroes the rest of the block instead of waiting for
+it, and the rescue path sets the same offer. While the bug was there the phone
+had to be rebooted by hand: its sideload server was inside that read, so `adb`
+saw only `offline`.

@@ -888,7 +888,7 @@ recovery 一打开内部存储，就由持有基于文件的加密密钥的那�
 
 ## 这台手机上已知的限制
 
-- **MTP 写入现在可用**（§25 改为绑定内核的 `mtp.gs` 功能，而不是 functionfs）：文件可从 Windows 复制，读回时 SHA-256 相同。文件夹刷新之前，Windows 的 Shell 可能对新对象显示 0 字节；手机侧的对象信息是从文件实时读取的。
+- **MTP 双向可用**（§25 说明后端如何绑定，§28 是实测记录）：文件可从 Windows 复制，读回时 SHA-256 相同；删除也能到达手机；磁盘装不下的名字会按「名字不合法」拒绝。Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0——那是该属性自己的怪癖，不是手机的问题：`System.Size` 与 Explorer 自己的列取的是文件真实大小。
 - 出厂 Android 11 构建的加密不在覆盖范围内（它的密钥材料使用 scrypt 拉伸，本 recovery 有意拒绝）。
 - 双系统启动、OTA、fastbootd 与 A/B 槽位特性均不适用：这台手机是 A-only，没有槽位。
 
@@ -932,8 +932,8 @@ USB gadget 本身的搭建方式就不同。这台手机上的 OrangeFox（TWRP�
 供后续接手者的说明：
 
 - `SendObject` 的内容依然只在对象信息到达之后才到达：`receive_file` 路径先写入随头部一起到的字节，再用 `MTP_RECEIVE_FILE` 向内核要剩下的部分（事先不知道大小时 `length` 为 0xFFFFFFFF）。
-- 在文件夹刷新之前，Windows 的 Shell 对新对象报告 0 字节；手机用 `fs::metadata` 从文件实时读取大小，读回对象时返回完整内容。
-- 通过 MTP 删除没有复测：确认对话框挡住了 Shell 动词，手机上从未收到 `0x100b`。
+- Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0，旧对象也一样；`System.Size` 与 Explorer 的大小列读的是真实大小，手机用 `fs::metadata` 从文件实时给出。对象内容到达后发送 `ObjectInfoChanged`，新对象的大小立刻就是对的。
+- 删除可用：`DeleteObject`（`0x100b`）两次都应答 `0x2001`，两个对象都从列表里消失了。
 
 ## 26. 一次关掉 /data 的启动竞态（已修复）
 
@@ -966,3 +966,34 @@ USB gadget 本身的搭建方式就不同。这台手机上的 OrangeFox（TWRP�
 修复办法：只要手机有事要问，就用 `SIGUSR1` 捅一下该线程，而信号处理器安装时不带 `SA_RESTART`，于是内核里的等待以 `EINTR` 结束。`kernel::Port::transfer` 把它当作一次中断的读取（`Halt::Aborted`），会话循环本来就会重试；随后它便接收手机发来的消息。
 
 实机实测：在 MTP 服务期间选中一个 zip，打印 `install: /sdcard/skyward-install-test2.zip, 587 bytes`，接着 `install: a zip with an install script`，最后 `install: Ran { wipe_cache: false }`；之后存储重新出现，紧接着就通过 MTP 复制了一个文件。备份与恢复走同一次交接，也不再打印该消息。
+
+## 28. MTP 实测：传输、删除、边界，以及 Windows 显示什么
+
+在这台手机上用内核的 `mtp.gs` 功能服务时：
+
+- 从 Windows 复制的 2 MiB 文件，读回 SHA-256 为 `1A8D02B832115B2F4CB6E3DB25776D43AC7FA53714D2BE8F42E45FD09C8CEDE2`
+- 空文件、中文文件名和两层文件夹都到达并原样读回
+- 298 字节的文件名被拒绝（按 §29 的说法是 `INVALID_PARAMETER`）
+- `DeleteObject`（`0x100b`）两次都应答 `0x2001`，两个对象及其文件都消失了
+- Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0，旧对象也一样；同一批文件的 `System.Size` 扩展属性读到 33 与 46 字节——这正是手机用 `fs::metadata` 实时给出的值，Explorer 的大小列显示的就是它
+- `SendObject` 的内容到达后，对象被标记为已变化；每次命令之后都把变化告知电脑，而不只是在「被跟随的文件夹」唤醒线程时
+
+## 29. 磁盘装不下的名字，按名字不合法拒绝
+
+MTP 允许 255 个 UTF-16 单元，而这里的文件系统只收 255 字节。298 个 ASCII 字节的名字协议允许、磁盘不允许，原先回的是 `GENERAL_ERROR`。现在在创建任何东西之前先检查长度；带 NUL 的名字与 `.`、`..`、含 `/` 的名字一样被拒绝；文件系统给出的 `ENAMETOOLONG` 或 `EILSEQ` 映射为 `INVALID_PARAMETER`。
+
+## 30. persist 里没有偏移量时的时钟，以及更安静的日志
+
+这台手机的 `persist` 里没有 `time/ats_2`：读取偏移失败，整个设时钟流程被跳过。现在退化为只取 RTC，并只说明一次：`clock: persist holds no time/ats_2, so the RTC alone says the time`，随后是 `clock set to … ms`。
+
+§27 里打断内核等待的那个信号，会让每一次消息都打断一次 read。这个 `EINTR` 正是设计所需，会话不再把它记录成「读取中断」。
+
+## 31. 链接不上库的 logd 保持关闭
+
+recovery 的 `logd` 来自出厂 ramdisk，需要 `libaed.so`，而任何已挂载的分区都没有这个库；`init` 于是每五秒重启它一次，永远如此（`init.svc.logd` 显示 `restarting`）。现在 recovery 在它迟迟不报就绪后停掉该服务，记录 `logd not started, and kept off`，并让它保持关闭。也试过用安装系统自带的 `logd` 配它自己的库，结果在 recovery 的 linker 下段错误，所以换一个跑并不是解法。
+
+## 32. 短包 `adb sideload` 把手机卡死
+
+一个 491 字节的 zip 始终装不进去。`adb sideload` 把包发完之后就等一个永远不会到来的块请求，而 recovery 正卡在 `fetch` 里等一个完整的 65536 字节块——其余 65045 字节并不存在。电脑侧自己的 trace 说得很清楚：主机打开 `sideload-host:491:65536`，发送 491 字节，然后永远在读 8 字节。
+
+`Connection::fetch` 现在按电脑给出的 offer 取块长（`Offer::block_len`），块里剩下的部分补零而不是继续等；rescue 路径也设置同一个 offer。这个 bug 存在期间，手机只能手动重启：它的 sideload 服务正陷在那次 read 里，所以 `adb` 只看到 `offline`。
