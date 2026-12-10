@@ -373,6 +373,24 @@ fn a_file_sent_short_or_stopped_is_not_left_behind() {
 }
 
 #[test]
+fn a_file_announced_without_a_size_keeps_whatever_comes() {
+    let at = scratch("unbounded");
+    let mut r = open(&at);
+    // Windows says 0xFFFFFFFF when a file is longer than the protocol can
+    // count, and the contents end where the computer stops sending.
+    let (h, reply) = send(&mut r, PARENT_ROOT, "unknown.bin", &[5u8; 4096], u32::MAX);
+    assert_eq!(reply.code, response::OK, "{:?}", reply.why);
+    let info = dataset(r.answer(&cmd(op::GET_OBJECT_INFO, &[h]), None));
+    let mut rd = Reader::new(&info);
+    assert_eq!(rd.u32().unwrap(), STORAGE_ID, "the storage it is in");
+    assert_eq!(rd.u16().unwrap(), format::TEXT);
+    rd.u16().unwrap();
+    assert_eq!(rd.u32().unwrap(), 4096, "the size is what came, not what was announced");
+    assert_eq!(at.join("unknown.bin").metadata().unwrap().len(), 4096);
+    fs::remove_dir_all(&at).unwrap();
+}
+
+#[test]
 fn send_object_needs_the_info_right_before_it() {
     let at = scratch("order");
     let mut r = open(&at);
