@@ -558,7 +558,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if let Some(logd) = &cfg.logd
         && let Err(e) = start_logd(logd)
     {
-        skyward_sys::kmsg(&format!("logd not started: {e:#}"))?;
+        skyward_sys::kmsg(&format!("logd not started, and kept off: {e:#}"))?;
     }
     let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
     // The drivers ask for their firmware by name, and the kernel looks only
@@ -700,7 +700,13 @@ fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
         services::place(Path::new(library), Path::new(RECOVERY_LIBRARIES))?;
     }
     skyward_sys::set_prop("ctl.start", "logd")?;
-    skyward_sys::wait_prop("logd.ready", "true", LOGD_READY)?;
+    if let Err(e) = skyward_sys::wait_prop("logd.ready", "true", LOGD_READY) {
+        // Init starts a service that cannot link again and again; on a phone
+        // whose logd wants libraries only its own system ships, keeping it
+        // off is the honest end of the try.
+        let _ = skyward_sys::set_prop("ctl.stop", "logd");
+        return Err(e);
+    }
     skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()))
 }
 
