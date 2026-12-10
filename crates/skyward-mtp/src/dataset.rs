@@ -211,6 +211,11 @@ impl<'a> Reader<'a> {
             return None;
         }
         let end = units.iter().position(|&u| u == 0).expect("the last unit is zero");
+        // A zero before the last unit is a string whose count says it goes on
+        // past where it ends: reading it as a shorter name would make up one.
+        if end != count - 1 {
+            return None;
+        }
         String::from_utf16(&units[..end]).ok()
     }
 
@@ -265,7 +270,7 @@ mod tests {
         assert_eq!(Reader::new(&[2, b'a', 0, b'b', 0]).string(), None, "no terminating zero");
         assert_eq!(Reader::new(&[2, 0x00, 0xD8, 0, 0]).string(), None, "a lone surrogate");
         assert_eq!(Reader::new(&[3, b'a', 0]).string(), None, "cut off");
-        assert_eq!(Reader::new(&[4, b'a', 0, 0, 0, b'b', 0, 0, 0]).string().as_deref(), Some("a"), "ends at the first zero");
+        assert_eq!(Reader::new(&[4, b'a', 0, 0, 0, b'b', 0, 0, 0]).string(), None, "a zero before the end it counts");
     }
 
     #[test]
