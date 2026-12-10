@@ -882,8 +882,13 @@ impl Responder {
             return Reply::code(response::INVALID_PARENT_OBJECT);
         }
         let Some(info) = ObjectInfo::read(data) else { return Reply::failed(response::INVALID_PARAMETER, "the object info is cut short") };
-        if info.name.is_empty() || info.name == "." || info.name == ".." || info.name.contains('/') {
+        if info.name.is_empty() || info.name == "." || info.name == ".." || info.name.contains('/') || info.name.contains('\0') {
             return Reply::failed(response::INVALID_PARAMETER, format!("{:?} cannot be a name", info.name));
+        }
+        // The filesystems here take 255 bytes, where MTP allows 255 UTF-16
+        // units: a long Chinese name fits the protocol and not the disk.
+        if info.name.len() > 255 {
+            return Reply::failed(response::INVALID_PARAMETER, format!("{:?} is longer than a name may be", info.name));
         }
         let into = store.path(folder).expect("a known folder has a path");
         let path = into.join(&info.name);
@@ -909,6 +914,9 @@ impl Responder {
         };
         let file = match file {
             Ok(file) => file,
+            // A name the disk refused for its length or its bytes is a name
+            // the protocol refuses too, rather than a failure of the storage.
+            Err(e) if refused_name(&e) => return Reply::failed(response::INVALID_PARAMETER, format!("{e:#}")),
             Err(e) => return Reply::failed(response::GENERAL_ERROR, format!("{e:#}")),
         };
         let handle = store.add(folder, info.name.into(), is_folder);
@@ -1075,6 +1083,12 @@ fn object_prop_desc(cmd: &Command) -> Reply {
 }
 
 /// The type a property's value is written in.
+/// Whether what kept a name from being made is the name itself: longer than
+/// the filesystem takes, or bytes that are no name.
+fn refused_name(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|e| matches!(e.raw_os_error(), Some(libc::ENAMETOOLONG | libc::EILSEQ)))
+}
+
 fn prop_kind(code: u16) -> u16 {
     match code {
         prop::STORAGE_ID | prop::PARENT_OBJECT => kind::UINT32,

@@ -409,9 +409,13 @@ fn folders_are_made_and_names_are_checked() {
     assert!(matches!(r.incoming(&send_cmd), Incoming::Dataset), "a folder sends nothing");
     assert_eq!(r.answer(&send_cmd, Some(&[])).code, response::OK);
     assert_eq!(info(&mut r, made.params[2]).format, format::ASSOCIATION);
-    for bad in ["", ".", "..", "a/b"] {
+    for bad in ["", ".", "..", "a/b", "a\0b"] {
         assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, bad).code, response::INVALID_PARAMETER, "{bad:?}");
     }
+    // 255 UTF-16 units fit the protocol; the disk takes 255 bytes, and a
+    // name longer than that is refused as a name, not as a failed write.
+    let long = "x".repeat(300);
+    assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, &long).code, response::INVALID_PARAMETER, "300 bytes");
     assert_eq!(make(&mut r, PARENT_ROOT, format::TEXT, "file.txt").code, response::GENERAL_ERROR, "the name is taken");
     assert_eq!(make(&mut r, file, format::TEXT, "inside.txt").code, response::INVALID_PARENT_OBJECT);
     assert_eq!(make(&mut r, 999, format::TEXT, "lost.txt").code, response::INVALID_OBJECT_HANDLE);
