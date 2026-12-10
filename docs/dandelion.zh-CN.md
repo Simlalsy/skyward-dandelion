@@ -1000,3 +1000,11 @@ recovery 的 `logd` 来自出厂 ramdisk，需要 `libaed.so`，而任何已挂�
 等待期间，sideload 服务占着手机的 adb 功能，所以 `adb devices` 显示 `sideload`（主机放弃后变成 `offline`），也没有 shell：只有离开该页面或重启手机，手机才会回来。这就是那次看起来像设备死掉的原因。
 
 `Connection::fetch` 现在从电脑给出的 offer 取块长（`Offer::block_len`），而不是用调用方递来的切片长度，因此把整块递进来的调用方永远不会为包末尾之外的字节等待；rescue 路径也设置同一个 offer；单测用 `sideload-host:491:65536` 驱动了一个短的首块。FUSE 读取本来就已经按 `block_len` 切好，所以这只是个保护，并不是上面那次等待的原因。
+
+## 33. 会话开着时，存储可以来了又走
+
+早期的一个构建在 `/data` 正在解密时，对 `GetObjectPropList` 回了 `0x2003`，主机于是复位了链路（`reading the node ended: I/O error`）。`0x2003` 是 `SessionNotOpen`：会话随着 USB 功能一起没了，因为那一刻端口正在重新配置。这个回答对当时的状态是对的；主机看到的是端点正在它脚下变化。
+
+responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `StoreRemoved`（`0x4005`），新存储到位后再发 `StoreAdded`（`0x4004`）（都带存储 id）；点名那个已经不在的存储的命令回答 `InvalidStorageId`（`0x2008`），而不是 `SessionNotOpen`。存储回来后，主机可以继续用同一个会话。
+
+把端口固定在它自己的内核功能上之后（§27），解密过程中不再发生重新配置：在这台手机上，会话开着时解密不会再复位链路。`an_open_session_is_told_as_the_storage_goes_and_comes` 覆盖了这些事件，并在 CI 里运行。

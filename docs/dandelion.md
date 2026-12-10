@@ -1121,3 +1121,23 @@ passes a whole block never waits for bytes past the package's end, and the
 rescue path sets the same offer; the unit test drives a short first block
 through `sideload-host:491:65536`. The FUSE reader already slices to
 `block_len`, so this is a guard, not the cause of the wait above.
+
+## 33. The storage may come and go under an open session
+
+One early build answered `GetObjectPropList` with `0x2003` while `/data` was
+being decrypted, and the host reset the link (`reading the node ended: I/O
+error`). `0x2003` is `SessionNotOpen`: the session had gone with the function,
+because the USB port was being reconfigured at that moment. The answer was
+right for the state; what the host saw was the endpoint changing under it.
+
+The responder keeps the session through a change of storage instead of
+closing it: `offer()` sends `StoreRemoved` (`0x4005`) and, once the new storage
+is there, `StoreAdded` (`0x4004`) with the storage id, and a command that names
+the storage that is gone answers `InvalidStorageId` (`0x2008`) rather than
+`SessionNotOpen`. A host can carry on with the same session once the storage
+is back.
+
+After the port is kept on the kernel's own function (§27) the reconfiguration
+no longer happens while decrypting: on this phone, decrypting with a session
+open no longer resets the link. `an_open_session_is_told_as_the_storage_goes_and_comes`
+covers the events and runs in CI.
