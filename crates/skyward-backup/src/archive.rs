@@ -17,6 +17,10 @@ use tar::{Archive, Builder, EntryType, Header};
 
 /// How the archive's extended headers name what a tar header leaves out.
 const XATTR: &str = "SCHILY.xattr.";
+/// An attribute a record cannot hold as it is, in hex: its name when it holds
+/// an `=` or a newline, and its value when it holds a newline, which would end
+/// the record before its end and make the whole header unreadable.
+const XATTR_HEX: &str = "SKYWARD.xattr.";
 const PROJECT: &str = "SKYWARD.project";
 const INHERITS: &str = "SKYWARD.project-inherit";
 const KEY_ROOT: &str = "SKYWARD.key-root";
@@ -468,11 +472,14 @@ fn records(entry: &mut tar::Entry<impl Read>) -> Result<Records> {
     let mut r = Records::default();
     let Some(extensions) = entry.pax_extensions()? else { return Ok(r) };
     for ext in extensions {
-        let ext = ext?;
+        // A record whose value holds a newline cannot be read back: what came
+        // before it still counts, so a backup holding such a record — made
+        // before values were written in hex — restores without it.
+        let Ok(ext) = ext else { break };
         let key = ext.key()?;
         let value = ext.value_bytes();
-        if let Some(name) = key.strip_prefix(XATTR) {
-            r.xattrs.push((name.to_string(), value.to_vec()));
+        if let Some((name, value)) = attribute_recorded(key, value) {
+            r.xattrs.push((name, value));
         } else if key == PROJECT {
             r.project = Some(std::str::from_utf8(value)?.parse()?);
         } else if key == INHERITS {
@@ -559,6 +566,51 @@ const FS_XFLAG_PROJINHERIT: u32 = 0x200;
 #[cfg(target_os = "android")]
 const FS_IOC_GET_ENCRYPTION_POLICY_EX: libc::c_int = 0xc009_6616_u32 as libc::c_int;
 
+/// An attribute as a record names and holds it: as it is where the record can
+/// carry it, and in hex where it cannot.
+fn attribute_record(name: &str, value: &[u8]) -> (String, Vec<u8>) {
+    if name.contains(['\n', '=']) || value.contains(&b'\n') {
+        (format!("{XATTR_HEX}{}", hex(name.as_bytes())), hex(value).into_bytes())
+    } else {
+        (format!("{XATTR}{name}"), value.to_vec())
+    }
+}
+
+/// The attribute a record holds, where it holds one at all.
+fn attribute_recorded(key: &str, value: &[u8]) -> Option<(String, Vec<u8>)> {
+    if let Some(encoded) = key.strip_prefix(XATTR_HEX) {
+        let name = String::from_utf8(unhex(encoded)?).ok()?;
+        return Some((name, unhex(std::str::from_utf8(value).ok()?)?));
+    }
+    key.strip_prefix(XATTR).map(|name| (name.to_string(), value.to_vec()))
+}
+
+/// `bytes` as hex, in lower case.
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        text.push(DIGITS[usize::from(b >> 4)] as char);
+        text.push(DIGITS[usize::from(b & 0xf)] as char);
+    }
+    text
+}
+
+/// What `text` spells in hex, if it spells whole bytes.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..bytes.len()).step_by(2).map(|i| Some(digit(bytes[i])? << 4 | digit(bytes[i + 1])?)).collect()
+}
+
 /// The extended attributes of an entry, a link's own, the SELinux label
 /// among them, and the project its storage is counted in.
 #[cfg(target_os = "android")]
@@ -586,7 +638,7 @@ fn beyond(path: &Path, meta: &fs::Metadata) -> Result<Vec<(String, Vec<u8>)>> {
             return Err(io::Error::last_os_error()).with_context(|| format!("read its attribute {name:?}"));
         }
         value.truncate(len as usize);
-        out.push((format!("{XATTR}{}", String::from_utf8_lossy(raw)), value));
+        out.push(attribute_record(&String::from_utf8_lossy(raw), &value));
     }
     if meta.is_file() || meta.is_dir() {
         let fsx = fs_attributes(path)?;
@@ -701,6 +753,36 @@ fn key(_path: &Path) -> Result<Option<Vec<u8>>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn an_attribute_a_record_can_hold_goes_in_as_it_is() {
+        let (key, value) = attribute_record("security.selinux", b"u:object_r:system_data_file:s0\0");
+        assert_eq!(key, "SCHILY.xattr.security.selinux");
+        assert_eq!(value, b"u:object_r:system_data_file:s0\0");
+        let (name, back) = attribute_recorded(&key, &value).expect("the record names the attribute");
+        assert_eq!((name.as_str(), back), ("security.selinux", value.to_vec()));
+    }
+
+    #[test]
+    fn an_attribute_holding_a_newline_goes_in_as_hex() {
+        // `security.sehash` holds arbitrary bytes, newlines among them, and a
+        // record ends at a newline: written as it is it makes the whole header
+        // unreadable, which is what stopped a data restore.
+        let value = b"\xca&\x9b\xf9\x16C\xe39\xf9\x06r\xe5\xe5K\x8d\xb13\x01\n\xc1";
+        let (key, held) = attribute_record("security.sehash", value);
+        assert_eq!(key, format!("SKYWARD.xattr.{}", hex(b"security.sehash")));
+        assert!(!held.contains(&b'\n'), "a record cannot carry a newline");
+        assert_eq!(unhex(std::str::from_utf8(&held).unwrap()).unwrap(), value);
+        let (name, back) = attribute_recorded(&key, &held).expect("the record names the attribute");
+        assert_eq!((name.as_str(), back), ("security.sehash", value.to_vec()));
+    }
+
+    #[test]
+    fn an_attribute_named_with_an_equals_or_a_newline_goes_in_as_hex() {
+        let (key, held) = attribute_record("user.odd=name", b"v");
+        assert!(key.starts_with("SKYWARD.xattr."), "{key}");
+        assert_eq!(attribute_recorded(&key, &held).unwrap().0, "user.odd=name");
+    }
 
     fn scratch(test: &str) -> PathBuf {
         let at = std::env::temp_dir().join(format!("skyward-archive-{test}-{}", std::process::id()));
