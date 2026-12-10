@@ -1141,3 +1141,41 @@ After the port is kept on the kernel's own function (§27) the reconfiguration
 no longer happens while decrypting: on this phone, decrypting with a session
 open no longer resets the link. `an_open_session_is_told_as_the_storage_goes_and_comes`
 covers the events and runs in CI.
+
+## 34. What the big file and the backups proved
+
+- **A 2.2 GiB file crosses the client's 2 GiB line whole.** Windows copied
+  2362232013 bytes of `big2g.bin` to `/sdcard`; the server logged
+  `0x100d came with 2362232013 bytes`, the file's size was exactly that, and its
+  SHA-256 (`525b9927…6f84cf`) matched the computer's. The copy takes about a
+  minute: the Shell's engine must be kept alive while it runs, since `CopyHere`
+  returns before the transfer is over.
+- **A 7.3 GiB backup verified and wrote back.** System, data, internal storage
+  and EFS backed up to `/sdcard/Skyward/backups/20261210-190506` with sizes and
+  hashes in `backup.toml`; restoring it brought `system`, `vendor`, `product`,
+  `odm` and `system_ext` back, then stopped on the data archive with
+  `malformed pax extension` (§35). With that fixed, the same archive restored
+  (`restored data`, `restored media`, `backup restored, all but []`).
+- **A data-only backup of the fix** (409.9 MB, 5083 entries, 5068 extended
+  headers) has no malformed record at all, and restored with the same
+  `backup restored, all but []`.
+- **EFS is backed up but not restored on purpose.** It carries the radio's
+  identity — IMEI, calibration — and a wrong write back is not recoverable on
+  this phone.
+
+## 35. An attribute holding a newline made a data archive unreadable
+
+The extended headers name each entry's attributes, and two of them —
+`security.sehash` and `user.inode_code_cache` — hold arbitrary bytes, newlines
+among them. A pax record ends at a newline: written as they were, the record
+split in two and the tar reader refused the header
+(`malformed pax extension`), which stopped the restore after the system images.
+Five such records were in that archive: `app-asec`, `app-ephemeral`,
+`crdroid_updates` and two `code_cache` entries.
+
+A value holding a newline, and a name holding a newline or an `=`, now go in as
+hex under `SKYWARD.xattr.<hex name>`; everything else stays
+`SCHILY.xattr.<name>`, which GNU tar still reads. The reader decodes both, and a
+record it cannot read stops that header's records instead of the whole restore,
+so a backup made before this fix still restores, without the attributes it
+cannot name.

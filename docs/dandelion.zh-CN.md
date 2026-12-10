@@ -1008,3 +1008,16 @@ recovery 的 `logd` 来自出厂 ramdisk，需要 `libaed.so`，而任何已挂�
 responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `StoreRemoved`（`0x4005`），新存储到位后再发 `StoreAdded`（`0x4004`）（都带存储 id）；点名那个已经不在的存储的命令回答 `InvalidStorageId`（`0x2008`），而不是 `SessionNotOpen`。存储回来后，主机可以继续用同一个会话。
 
 把端口固定在它自己的内核功能上之后（§27），解密过程中不再发生重新配置：在这台手机上，会话开着时解密不会再复位链路。`an_open_session_is_told_as_the_storage_goes_and_comes` 覆盖了这些事件，并在 CI 里运行。
+
+## 34. 大文件与备份实测
+
+- **2.2 GiB 的文件完整跨过了客户端的 2 GiB 线。** Windows 把 `big2g.bin` 的 2362232013 字节复制到 `/sdcard`，服务端日志是 `0x100d came with 2362232013 bytes`，文件大小正好相等，SHA-256（`525b9927…6f84cf`）与电脑侧一致。耗时约一分钟；Shell 的复制引擎必须在进程存活期间运行——`CopyHere` 在传输结束前就返回了。
+- **7.3 GiB 的备份校验并写回成功。** 系统、data、内部存储与 EFS 备份到 `/sdcard/Skyward/backups/20261210-190506`，大小与哈希写在 `backup.toml` 里；恢复时 `system`、`vendor`、`product`、`odm`、`system_ext` 都回来了，随后在 data 归档上停下：`malformed pax extension`（§35）。修好之后，同一个归档恢复完成（`restored data`、`restored media`、`backup restored, all but []`）。
+- **修复后的「仅 data」备份**（409.9 MB、5083 个条目、5068 个扩展头）没有任何畸形记录，恢复同样以 `backup restored, all but []` 结束。
+- **EFS 只备份、不恢复是有意为之。** 它保存基带的身份信息——IMEI、校准数据——写错在这台手机上无法挽回。
+
+## 35. 含有换行的扩展属性让 data 归档读不出来
+
+扩展头为每个条目记录属性，其中两个——`security.sehash` 与 `user.inode_code_cache`——保存的是任意字节，可能包含换行。pax 记录以换行结尾：按原样写入时记录被拆成两段，tar 读取器判定 `malformed pax extension`，恢复在写完系统镜像后就停下了。那个归档里有 5 条这样的记录：`app-asec`、`app-ephemeral`、`crdroid_updates` 和两个 `code_cache` 条目。
+
+现在含换行的值（以及含换行或 `=` 的名字）以十六进制写在 `SKYWARD.xattr.<hex 名字>` 下；其余仍是 `SCHILY.xattr.<名字>`，GNU tar 照旧可读。读取器两种都认，且读不出的记录只让该条目的属性到此为止、不再中止整个恢复——所以修复前做出的备份仍然能恢复，只是缺了它认不出的属性。
