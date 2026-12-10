@@ -990,7 +990,7 @@ pub mod kms {
 #[cfg(target_os = "android")]
 pub mod fb {
     use crate::canvas::Canvas;
-    use crate::surface::Surface;
+    use crate::surface::{paint_frame, Surface};
     use anyhow::{anyhow, Context, Result};
     use std::fs::{File, OpenOptions};
     use std::os::unix::io::AsRawFd;
