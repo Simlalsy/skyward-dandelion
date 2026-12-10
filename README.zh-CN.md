@@ -13,18 +13,19 @@ recovery。
 
 ## 本机可用的功能
 
-以下均在作者的 Redmi 9A（M2006C3LI，crDroid Android 11，`f2fs` userdata 使用 FBE v1 加密）上验证。
+以下均在作者的 Redmi 9A（M2006C3LI，crDroid Android 16，即 `crDroidAndroid-16.0-…-blossom-v12.0`
+构建；`f2fs` userdata 使用 FBE v1 加密）上验证。recovery 本身基于本机原生 Android 11 镜像。
 
 | 功能 | 验证方式 |
 |---|---|
-| 触摸、点击唤醒、中文界面 | 16 种语言；触摸从 `/dev/input/event2` 读取 |
-| 解密 `/data` | 每次冷启动后 `/data` 以 f2fs 打开（先挂载 `binderfs`） |
+| 触摸、点击唤醒、中文界面 | 15 种语言；触摸从 `/dev/input/event2` 读取 |
+| 解密 `/data` | 冷启动后 `/data` 以 f2fs 打开（先挂载 `binderfs`） |
 | MTP 文件传输 | 写入 2 MiB 并读回，SHA-256 一致 |
 | MTP 删除 | `DeleteObject` 返回 `0x2001`，对象与文件都被移除 |
 | MTP 边界情况 | 空文件、中文文件名、嵌套文件夹均可写入；超长文件名被拒绝 |
 | 安装刷机包 | 带安装脚本的 zip 执行到 `Ran { wipe_cache: false }` |
-| 备份与恢复 | boot、dtbo、vbmeta、vbmeta_system、vbmeta_vendor、recovery，恢复结果 `all but []` |
-| 挂载、文件管理 | 界面内挂载 super、system、vendor 与 `/sdcard` |
+| 备份与恢复 | boot、dtbo 与各 vbmeta 镜像备份带校验；一次恢复写回 vbmeta_system、vbmeta_vendor、recovery、nvram、nvdata、nvcfg、protect1、protect2、persist，结果 `backup restored, all but []`；另有 7.3 GiB 备份（system、vendor、product、odm、system_ext、data、内部存储）恢复同样 `all but []` |
+| 挂载、文件管理 | 界面内挂载 super 中的 system、vendor、product、odm、system_ext；解密后 `/sdcard` 可用 |
 | ADB | recovery 运行时可获得 root shell |
 | 署名信息 | 「关于」页：构建者 Simlalsy，原著者 kirklin |
 
@@ -36,12 +37,15 @@ recovery。
 - **A-only，无 A/B 槽位。** 双系统、OTA/快照合并、虚拟 A/B 与 fastbootd 在本机不可用，recovery
   也不提供这些入口。
 - **密钥材料。** 只打通了 crDroid 的 FBE v1；原生 Android 11 的 scrypt 密钥材料不在支持范围。
-- **`ro.build.user` / `ro.build.host`。** 厂商 `init` 只写一次；recovery 改用自己的 `ro.skyward.*`
-  属性报告构建信息。
+- **`ro.build.user` / `ro.build.host`。** 厂商 `init` 只写一次；recovery 仅在这两个属性尚未被占用时写入，
+  其余情况改用 `ro.skyward.*` 报告同样的构建信息。
 - **时钟。** 本机 `persist` 没有 `time/ats_2`，时钟只能取自 RTC。
 - **Shell 里的 MTP 大小。** Windows 的 Shell `Size` 属性对所有 MTP 对象都报 0；`System.Size` 与
   Explorer 自己的列显示文件的真实大小。
-- **未测试。** OTG U 盘与 microSD 卡（手头没有硬件）。
+- **sideload 需要滑一下。** 用 `adb sideload` 刷带安装脚本的 zip 时，手机会停在确认页；在这之前电脑端
+  不再输出任何内容，滑动之后脚本执行到 `Ran { wipe_cache: false }`。
+- **文字重影。** 屏幕上的文字仍会被画两遍（见工程记录 §16）。
+- **未实际测试。** OTG U 盘与 microSD 卡（手头没有硬件）。
 
 ## 署名与许可
 

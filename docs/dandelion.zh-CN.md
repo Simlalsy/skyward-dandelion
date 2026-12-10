@@ -9,7 +9,7 @@ Skyward 面向 **Redmi 9A / 9A Sport（dandelion，MediaTek MT6765，A-only，72
 
 从 https://github.com/kirklin/skyward 分叉（GPL-3.0）。所有改动都沿用同一许可证。
 
-> 状态：**移植完成，功能逐项实机验证通过；解密已实现待实测**。显示（fbdev 后端）、触摸（含触摸唤醒）、TEE/keymaster/gatekeeper（TWRP Android 11 库集 + 真实 linker64）、super 挂载、`/metadata`（`md_udc`）、BCB（`misc→para`）、备份/恢复、卡刷、格式化、中文 UI 全部在 Redmi 9A 上跑通。解密方面：查明了 `keymaster_key_blob` 的 `pKMblob` 只是 keystore2 `km_compat` 打的 8 字节标记（不是容器），代码已按「剥掉标记 + 带标记兜底」实现，**待一份重新加密过的 /data 做实测**（见 §20）。
+> 状态：**移植完成，功能逐项实机验证通过，解密也在其中**。显示（fbdev 后端）、触摸（含触摸唤醒）、TEE/keymaster/gatekeeper（TWRP Android 11 库集 + 真实 linker64）、super 挂载、`/metadata`（`md_udc`）、BCB（`misc→para`）、备份/恢复、卡刷、格式化、中文 UI 全部在 Redmi 9A 上跑通。解密方面：查明了 `keymaster_key_blob` 的 `pKMblob` 只是 keystore2 `km_compat` 打的 8 字节标记（不是容器），代码已按「剥掉标记 + 带标记兜底」实现，重新加密过的 `/data` 随后做到，整条链路已在实机上打通（§23、§24）。
 > 目标范围：**B 完整移植含解密**。本文档保留全部已查明的技术事实，续作时无需重新调研。
 
 ## 1. 已达成（可启动 + root adb）
@@ -444,7 +444,7 @@ install: Ran { wipe_cache: false }
 4. 解密（keystore2 路线，见 §12）。
 
 
-## 20. 解密：pKMblob 是 km_compat 的 8 字节标记（已实现，待实测）
+## 20. 解密：pKMblob 是 km_compat 的 8 字节标记（已实现；随后的实机验证见 §23）
 
 ### 证据
 - AOSP `keystore2/src/km_compat.rs`：`pub const KEYMASTER_BLOB_HW_PREFIX: &[u8] = b"pKMblob\x00";`（硬件 keymaster 拥有、被 km_compat 包裹的 key）、`KEYMASTER_BLOB_SW_PREFIX = b"pKMblob\x01"`（软件模拟）。
@@ -832,13 +832,13 @@ if let Some((place, folder)) = self.opened.clone() {
 ### 发布物核对（2026-12-08 20:20）
 把打包好的镜像的 ramdisk 解压后检查字符串，确认新代码确实进了发布物：
 
-`
+```
 ramdisk bytes      67108864
 guard message in ramdisk: True    （data 分区尚未解密…）
 debug hook in ramdisk:   True    （/skyward/run/debug_keys）
-`
+```
 
-二进制本身 10,886,928 字节，	arget/static/aarch64-linux-android/release/skyward 与镜像里的那份一致。
+二进制本身 10,886,928 字节，target/static/aarch64-linux-android/release/skyward 与镜像里的那份一致。
 
 ### 真因与修复：keyring 建在 worker 线程的凭据里（2026-12-08 20:32）
 
@@ -1000,6 +1000,10 @@ recovery 的 `logd` 来自出厂 ramdisk，需要 `libaed.so`，而任何已挂�
 等待期间，sideload 服务占着手机的 adb 功能，所以 `adb devices` 显示 `sideload`（主机放弃后变成 `offline`），也没有 shell：只有离开该页面或重启手机，手机才会回来。这就是那次看起来像设备死掉的原因。
 
 `Connection::fetch` 现在从电脑给出的 offer 取块长（`Offer::block_len`），而不是用调用方递来的切片长度，因此把整块递进来的调用方永远不会为包末尾之外的字节等待；rescue 路径也设置同一个 offer；单测用 `sideload-host:491:65536` 驱动了一个短的首块。FUSE 读取本来就已经按 `block_len` 切好，所以这只是个保护，并不是上面那次等待的原因。
+
+### 实机走通了整条链路（2026-12-10，镜像 r15）
+
+这次不需要任何触摸：`adb reboot sideload` 把 `boot-recovery --sideload` 写进 `misc`，recovery 读回它——`misc command "boot-recovery" args ["--sideload"], asking for Sideload { auto_reboot: false }`——自己把 adb 功能拉起来。随后 `adb sideload test-flash.zip` 送出 491 字节的包（`install: 491 bytes offered in blocks of 65536`、`install: a zip with an install script`），约 160 秒后有人滑动确认，脚本执行到 `install: Ran { wipe_cache: false }`。电脑端打印 `Total xfer: 1.00x` 并以 0 退出，`adb devices` 重新显示 `recovery`，同一份日志里 MTP 事务在一秒内恢复——§27 的存储交接在一次安装前后都成立。
 
 ## 33. 会话开着时，存储可以来了又走
 

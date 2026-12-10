@@ -10,7 +10,7 @@ device does instead, every change made to the tree, and what was verified on rea
 
 Forked from https://github.com/kirklin/skyward (GPL-3.0). All changes stay under the same licence.
 
-> Status: **port complete, each feature verified on hardware one by one; decryption implemented, awaiting real testing**. Display (fbdev backend), touch (including touch wake), TEE/keymaster/gatekeeper (TWRP Android 11 library set + real linker64), super mount, `/metadata` (`md_udc`), BCB (`misc→para`), backup/restore, installing a zip, formatting, and the Chinese UI all run on the Redmi 9A. On decryption: we established that `pKMblob` in `keymaster_key_blob` is only an 8-byte marker stamped by keystore2's `km_compat` (not a container); the code is implemented as strip-the-marker with a fallback that keeps it, and **we await a re-encrypted /data to test against** (see §20).
+> Status: **port complete, each feature verified on hardware one by one, decryption included**. Display (fbdev backend), touch (including touch wake), TEE/keymaster/gatekeeper (TWRP Android 11 library set + real linker64), super mount, `/metadata` (`md_udc`), BCB (`misc→para`), backup/restore, installing a zip, formatting, and the Chinese UI all run on the Redmi 9A. On decryption: we established that `pKMblob` in `keymaster_key_blob` is only an 8-byte marker stamped by keystore2's `km_compat` (not a container); the code is implemented as strip-the-marker with a fallback that keeps it, and a re-encrypted `/data` was later produced and decrypted end to end on hardware (§23, §24).
 > Target scope: **B — complete port including decryption**. This document keeps every technical fact already established, so later work needs no re-investigation.
 
 ## 1. Achieved (boots + root adb)
@@ -445,7 +445,7 @@ With that, the error 「清除 metadata 分区失败。open /dev/block/by-name/m
 4. Decryption (the keystore2 route, see §12).
 
 
-## 20. Decryption: pKMblob is km_compat's 8-byte marker (implemented, hardware test pending)
+## 20. Decryption: pKMblob is km_compat's 8-byte marker (implemented; the hardware test that followed is §23)
 
 ### Evidence
 - AOSP `keystore2/src/km_compat.rs`: `pub const KEYMASTER_BLOB_HW_PREFIX: &[u8] = b"pKMblob\x00";` (a key owned by the hardware keymaster and wrapped by km_compat), `KEYMASTER_BLOB_SW_PREFIX = b"pKMblob\x01"` (software emulation).
@@ -833,11 +833,11 @@ Effect: any picker opened during decryption re-reads as of "now" the instant dec
 ### Release artifact check (2026-12-08 20:20)
 Unpacked the ramdisk of the packaged image and checked strings, confirming that the new code really made it into the release artifact:
 
-`
+```
 ramdisk bytes      67108864
 guard message in ramdisk: True    （data 分区尚未解密…）
 debug hook in ramdisk:   True    （/skyward/run/debug_keys）
-`
+```
 
 The binary itself is 10,886,928 bytes, and target/static/aarch64-linux-android/release/skyward matches the copy inside the image.
 
@@ -1121,6 +1121,19 @@ passes a whole block never waits for bytes past the package's end, and the
 rescue path sets the same offer; the unit test drives a short first block
 through `sideload-host:491:65536`. The FUSE reader already slices to
 `block_len`, so this is a guard, not the cause of the wait above.
+
+### Walked end to end on hardware (2026-12-10, image r15)
+
+No touch input was needed to get there: `adb reboot sideload` writes
+`boot-recovery --sideload` into `misc`, and the recovery reads it back —
+`misc command "boot-recovery" args ["--sideload"], asking for Sideload { auto_reboot: false }` —
+and brings up the adb function on its own. Then `adb sideload test-flash.zip`
+served the 491-byte package (`install: 491 bytes offered in blocks of 65536`,
+`install: a zip with an install script`), the swipe was made about 160 seconds
+later, and the script ran to `install: Ran { wipe_cache: false }`. The computer
+printed `Total xfer: 1.00x` and exited 0, `adb devices` showed `recovery`
+again, and MTP transactions resume in the same log within a second — the
+storage handover of §27 holds across an install.
 
 ## 33. The storage may come and go under an open session
 
