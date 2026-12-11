@@ -956,6 +956,9 @@ fn recovery() -> Result<()> {
             bcb::clear(&misc)?;
         }
         let mut cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
+    // Where the phone's own table is out of reach, as while super holds
+    // nothing, the recovery reads the one it carries.
+    skyward_block::fstab::fall_back(&cfg.table.lines.join("\n"));
         // The phone answers to its own name before anything is written down
         // under it: one image can serve a family of members.
         claim::claim(&mut cfg)?;
@@ -1063,6 +1066,9 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
 
 fn info(config: &str) -> Result<()> {
     let cfg = DeviceConfig::load(config)?;
+    // The recovery's own table stands in where the phone's own is out of
+    // reach, so what this prints is what the recovery would work from.
+    skyward_block::fstab::fall_back(&cfg.table.lines.join("\n"));
     let i = skyward_info::collect(&cfg)?;
     println!("model         = {} ({})", i.model, i.codename);
     println!("soc           = {:?}", i.soc);

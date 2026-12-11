@@ -153,3 +153,12 @@ user = "system"
 group = "system"
 mode = 0o660
 paths = ["/dev/teei_fp"]
+
+
+# The table the recovery falls back on where the phone's own is out of
+# reach, as while super holds nothing yet and no /vendor is there to keep
+# it: the data partition read as the plain filesystem it is after a wipe.
+[table]
+lines = [
+  '/dev/block/by-name/userdata /data f2fs noatime,nosuid,nodev,discard,inlinecrypt wait,check,formattable',
+]

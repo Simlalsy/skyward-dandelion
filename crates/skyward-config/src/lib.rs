@@ -56,6 +56,11 @@ pub struct DeviceConfig {
     pub touch: Touch,
     #[serde(default)]
     pub partitions: Partitions,
+    /// The table the recovery falls back on where the phone's own is out of
+    /// reach, as where super holds nothing yet: a line for each filesystem
+    /// the phone cannot do without.
+    #[serde(default)]
+    pub table: Table,
     /// Where the firmware the phone's drivers ask for is, on phones whose
     /// recovery leaves it out of their reach.
     #[serde(default)]
@@ -98,6 +103,16 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+}
+
+/// The filesystems the recovery needs a table for even when the phone's own
+/// is out of reach. Each line is written the way the phone writes them:
+/// the device, where it mounts, its filesystem, how to mount it, and what
+/// else is said about it.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Table {
+    #[serde(default)]
+    pub lines: Vec<String>,
 }
 
 /// The stock build a recovery is made on: the phone maker's full update
@@ -613,6 +628,13 @@ impl DeviceConfig {
             ensure!(
                 cfg.device.family.iter().filter(|member| *member == name).count() == 1,
                 "[device] family: {name} is named twice"
+            );
+        }
+        for line in &cfg.table.lines {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            ensure!(
+                fields.len() >= 4 && fields[1].starts_with('/'),
+                "[table] lines: {line:?} is not a line of the phone's own table"
             );
         }
         for log in &cfg.wipe.logs {

@@ -51,9 +51,18 @@ pub fn entries(text: &str) -> Vec<Entry> {
     out
 }
 
+/// The table the recovery carries of its own, for phones whose own table is
+/// out of reach: one whose super holds nothing yet keeps no `/vendor`, and
+/// the table a phone keeps is a file of that partition.
+static FALLBACK: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
+
+/// Give the recovery's own table, read where the phone's own is missing.
+pub fn fall_back(text: &str) {
+    let _ = FALLBACK.set(entries(text));
+}
+
 /// Every entry of the phone's own table, read from wherever the table is.
-fn table() -> Result<Vec<Entry>> {
-    let mut out = Vec::new();
+fn table() -> Result<Vec<Entry>> {    let mut out = Vec::new();
     // The table is named for the chipset: fstab.qcom on Qualcomm,
     // fstab.mt6762 and its kin on MediaTek. Read every one the phone
     // carries rather than only a Qualcomm's, so a MediaTek phone's data
@@ -74,6 +83,9 @@ fn table() -> Result<Vec<Entry>> {
             };
             out.extend(entries(&text));
         }
+    }
+    if out.is_empty() && let Some(fallback) = FALLBACK.get() {
+        out.extend(fallback.iter().cloned());
     }
     Ok(out)
 }
@@ -178,5 +190,14 @@ mod tests {
     fn comments_and_short_lines_are_passed_over() {
         assert!(entries("# nothing\n\n/dev/x /y f2fs rw\n").is_empty());
         assert_eq!(entries(TABLE).len(), 3);
+    }
+
+    #[test]
+    fn the_table_the_recovery_carries_is_read_where_the_phones_own_is_missing() {
+        fall_back(TABLE);
+        let data = read("/data").unwrap();
+        assert_eq!(data.len(), 2, "the phone's own table is nowhere on this host");
+        assert_eq!(data[0].device, "/dev/block/bootdevice/by-name/userdata");
+        assert_eq!(data[0].filesystem, "f2fs");
     }
 }
