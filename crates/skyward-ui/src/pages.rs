@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, SuperChoice, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
@@ -98,6 +98,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FontLicense => font_license(cx),
         Screen::Slot => slot(cx),
         Screen::Systems => systems(cx),
+        Screen::Super => super_page(cx),
         Screen::Fastboot => fastboot(cx),
         Screen::Erase => erase(cx),
         Screen::CantStart => cant_start(cx),
@@ -134,6 +135,10 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::RunScript => (confirm::INSTALL, true),
         Confirm::Merge => (confirm::MERGE, true),
         Confirm::Relabel => (confirm::FIX, true),
+        Confirm::Super => match s.super_choice {
+            SuperChoice::Record => (confirm::RECORD, false),
+            SuperChoice::Resize(_) => (confirm::RESIZE, true),
+        },
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
@@ -1925,6 +1930,9 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
     ];
+    // The room super has, and whether its own metadata agrees with it.
+    rows.push(Row::new(l.pick(texts::page::SUPER_PARTITION)).icon(RED, Icon::Mount));
+    opens.push(Action::Open(Screen::Super));
     // A phone without slots cannot take an update through them: the row
     // would only ever say there is none, so it is not offered at all.
     if cx.info.slot.is_some() {
@@ -1994,6 +2002,93 @@ pub fn relabel(cx: &Ctx) -> Frame {
         }
     }
     Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
+}
+
+/// Super: the room the partition has, the room its own metadata records,
+/// and the two ways of putting them right — recording the real size, which
+/// loses nothing, or making super another size, which takes the room from
+/// cache and userdata and erases both.
+pub fn super_page(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::page::SUPER_PARTITION);
+    if let Some(said) = &s.super_progress {
+        widgets::paragraph(&mut c, t, f, top, said);
+        return Frame::new(t, c, out, title, top);
+    }
+    if let Some(outcome) = &s.super_outcome {
+        let y = match outcome {
+            Ok(said) => widgets::paragraph(&mut c, t, f, top, said),
+            Err(why) => widgets::footnote(&mut c, t, f, top, why),
+        };
+        let done = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
+        out.extend(hits(&done.rows, &[Action::Back]));
+        return Frame { back: true, ..Frame::new(t, c, out, title, top) };
+    }
+    let y = match &s.super_facts {
+        None => widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, top, why),
+        Some(Ok(facts)) => {
+            let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::page::SUPER_PARTITION));
+            let real = facts.real_text();
+            let recorded = facts.recorded_text();
+            let rows = [
+                Row::new(l.pick(texts::super_partition::REAL)).trail(Trail::Value(&real)),
+                Row::new(l.pick(texts::super_partition::RECORDED)).trail(Trail::Value(&recorded)),
+            ];
+            let y = widgets::list(&mut c, t, f, y, &rows).bottom;
+            if facts.behind() {
+                widgets::footnote(&mut c, t, f, y, l.pick(texts::super_partition::BEHIND))
+            } else {
+                y
+            }
+        }
+    };
+    let choices = [
+        SuperChoice::Record,
+        SuperChoice::Resize(SuperChoice::SIZES[0]),
+        SuperChoice::Resize(SuperChoice::SIZES[1]),
+        SuperChoice::Resize(SuperChoice::SIZES[2]),
+        SuperChoice::Resize(SuperChoice::SIZES[3]),
+    ];
+    let mut labels = Vec::new();
+    let mut notes = Vec::new();
+    let mut picks = Vec::new();
+    let mut taken = Vec::new();
+    for choice in choices {
+        if !s.super_choice_offered(choice) {
+            continue;
+        }
+        let (label, note) = match choice {
+            SuperChoice::Record => (l.pick(texts::super_partition::FIX).to_string(), l.pick(texts::super_partition::FIX_NOTE)),
+            SuperChoice::Resize(mib) => (
+                texts::super_partition::resize(l, skyward_super::megabyte(skyward_super::bytes_of_mib(mib))),
+                l.pick(texts::super_partition::RESIZE_NOTE),
+            ),
+        };
+        labels.push(label);
+        notes.push(note);
+        taken.push(choice);
+        picks.push(Action::PickSuper(choice));
+    }
+    if labels.is_empty() {
+        widgets::footnote(&mut c, t, f, y, l.pick(texts::super_partition::BEHIND));
+        return Frame::new(t, c, out, title, top);
+    }
+    let rows: Vec<Row<'_>> = labels
+        .iter()
+        .zip(&notes)
+        .zip(&taken)
+        .map(|((label, note), choice)| Row::new(label).subtitle(note).trail(Trail::Check(*choice == s.super_choice)))
+        .collect();
+    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+    out.extend(hits(&list.rows, &picks));
+    let (label, danger) = confirm_label(Confirm::Super, s);
+    let track = widgets::confirm(&mut c, t, f, list.bottom + t.m.card_gap, label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Super) });
+    Frame::new(t, c, out, title, top)
 }
 
 /// The partitions whose filesystems can be repaired or made afresh as

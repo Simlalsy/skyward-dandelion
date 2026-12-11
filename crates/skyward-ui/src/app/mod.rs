@@ -53,6 +53,7 @@ mod relabel;
 mod scroll;
 mod skyward;
 mod state;
+mod superpage;
 mod systems;
 mod split;
 mod terminal;
@@ -75,6 +76,7 @@ pub use reboot::*;
 pub use relabel::*;
 pub use skyward::*;
 pub use state::*;
+pub use superpage::*;
 pub use systems::*;
 pub use terminal::*;
 pub use update::*;
@@ -132,6 +134,9 @@ pub enum Screen {
     /// One of them: what it holds, and what to do to it, with a swipe to
     /// do it.
     Filesystem,
+    /// Super: the room the partition has, the room its own metadata
+    /// records, and what to do about the two.
+    Super,
     /// Work on whole partitions under way, and how it ended: the
     /// filesystem page's, or what the system asked for before the recovery
     /// started.
@@ -221,6 +226,9 @@ pub enum Confirm {
     Relabel,
     /// Do to the partition the filesystem page shows what it chose.
     Filesystem,
+    /// Do what the super page chose: record the room super has, or make it
+    /// another size.
+    Super,
     /// Switch to the system picked on the systems page, and restart into
     /// it.
     SwitchSystem,
@@ -250,6 +258,9 @@ pub enum Action {
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
     MountToggle(usize),
+    /// Choose what the super page is to do, which changes what the swipe
+    /// under it says.
+    PickSuper(SuperChoice),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -542,6 +553,13 @@ pub enum Effect {
     /// Read the partitions for the filesystem page, which has just opened,
     /// telling them with [`App::set_filesystems`].
     ReadFilesystems,
+    /// Read the room super has against the room its metadata records,
+    /// telling it with [`App::set_super_facts`].
+    ReadSuper,
+    /// Make super record the size it really has, or the size `choice` asks
+    /// for, telling how it goes with [`App::super_started`],
+    /// [`App::super_said`] and [`App::super_ended`].
+    ApplySuper(crate::app::SuperChoice),
     /// Do `action` to the filesystem page's partition by its name, telling
     /// how it goes with [`App::part_work_started`], [`App::part_listed`],
     /// [`App::part_at`], [`App::part_ended`] and [`App::part_work_ended`];

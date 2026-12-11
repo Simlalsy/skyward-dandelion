@@ -1220,3 +1220,18 @@ family = ["dandelion", "angelica", "angelican", "angelicain", "cattail"]
 **r27–r28 实测。** 正式配置（`codename = "dandelion"`，家族含自身）刷入后日志为 `the phone says it is a dandelion`，行为与 r26 一致。另用一份临时的「自称 blossom」配置打了镜像：日志为 `the phone is a dandelion, one of the family blossom serves`，`ro.skyward.port` 为 `dandelion`，首页卡片从「Blossom family」变成「dandelion」。
 
 **还没验证的。** 另外四台（angelica、angelican、angelicain、cattail）既没有硬件，也没有它们的原厂 recovery：上面说的是「一个镜像按名字认它们」，不是「已在它们的硬件上跑通」。kernel、init、adbd、SELinux 策略仍来自 dandelion 的原厂 Android 11 recovery，能否启动取决于硬件是否一致（上游一个 OrangeFox 镜像覆盖全族是个旁证）。要在那些机器上确认，最直接的做法是拿各自的原厂镜像按同一份配置重打一遍。
+
+## 46. super 分区的大小：高级里直接改
+
+super 被 GPT 放大了、它内部 liblp 元数据却还记着旧容量时，刷大 ROM 会报 `Not enough free space to expand partition`。以前要 PC 上的工具包与两个 zip 补丁，现在在 **高级 → super 分区** 一页里做完：
+
+- 页面显示**实际容量**与**记录的容量**（两者不同时给出说明），并把能做的事列成单选：
+  - **记录实际容量**：只改每份元数据里的 `block_device.size` 与两个 SHA-256，4 份副本（slot 0/1 × primary/backup）全部重写并回读校验；不删任何数据。
+  - **调整为 10 / 20 / 24 / 32 GiB**：重写 GPT（super 变长，`vbmeta` 内容搬到新位置，`cache` 与 `userdata` 跟着后移、开头各清 1 MiB），再把新容量写进元数据。
+- 写入前先验：分区名与相邻关系、目标不小于元数据记录的容量、userdata 至少留 8 GiB；不满足就拒绝并说明原因，一个字节都不写。旧的分区表另存一份到 `/cache/recovery/skyward-table-<时间>.bin`。
+- 改 GPT 后内核的分区表要重启才更新，所以做完要重启到 recovery；这一步页面会写在结果里。
+
+判断依据是手机自己的 GPT 与元数据（实现见 `crates/skyward-super`，是纯字节逻辑，10 项单测在电脑上跑）。
+
+**r29–r31 实测（2026-12-11）。** 这台机器原本 GPT 里 super 已是 20 GiB、元数据却记着 6,476,005,376 字节（6176 MiB）。在页面上「记录实际容量」之后，4 份副本全部读出 21,474,836,480；选 10 GiB 被拒绝（提示「记录的容量更大，逻辑分区放不下」）；选 24 GiB 执行后 GPT 变为 super 50,331,648 扇区、vbmeta/cache/userdata 依次后移（userdata 90.54 GiB，末端仍贴着 otp），元数据 4 份均为 25,769,803,776；重启后内核读到的新表是 `/sys/class/block/mmcblk0p38/size = 50331648`，recovery 正常启动。注意改 GPT 会把 cache 与 userdata 清空（本机数据已因此丢失，需要重新刷 ROM）。
+

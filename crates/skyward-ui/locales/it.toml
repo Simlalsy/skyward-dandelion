@@ -546,6 +546,9 @@ failed = "Impossibile salvare lo screenshot: {why}"
 not_kept = "Impossibile spostare nella galleria gli screenshot conservati: {why}"
 
 [confirm]
+record = "Scorri per registrare"
+resize = "Scorri per ridimensionare"
+# confirm_super_marker
 install = "Scorri per installare"
 repair = "Scorri per riparare"
 change = "Scorri per cambiare"
@@ -564,6 +567,8 @@ switch_and_reboot = "Scorri per cambiare e riavviare"
 remove = "Scorri per rimuovere"
 
 [page]
+super_partition = "Partizione super"
+# page_super_marker
 home = "Home"
 wlan = "Wi-Fi"
 decrypt = "Decripta"
@@ -1387,3 +1392,12 @@ none = "Qui non c'è nulla da installare"
 no_usb_drive = "Nessuna unità USB"
 connect_usb_drive = "Collega un'unità USB tramite OTG per vederne qui i file."
 usb_drive_format = "Usa un'unità USB formattata in FAT32 o exFAT. {why}"
+
+[super_partition]
+real = "Dimensione reale"
+recorded = "Dimensione registrata"
+behind = "I metadati registrano meno spazio di quello che la partizione ha: una ROM che lo richiede non si installerà."
+fix = "Registra la dimensione reale"
+fix_note = "Riscrive un campo e i suoi checksum in ogni copia dei metadati. Nulla viene cancellato."
+resize = "Ridimensiona a {size}"
+resize_note = "Ricostruisce la tabella delle partizioni, sposta vbmeta e cancella cache e userdata."

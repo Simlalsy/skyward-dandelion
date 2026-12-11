@@ -536,6 +536,9 @@ failed = "Tidak dapat menyimpan screenshot: {why}"
 not_kept = "Screenshot yang disimpan sementara tidak dapat masuk ke galeri: {why}"
 
 [confirm]
+record = "Geser untuk mencatat"
+resize = "Geser untuk mengubah"
+# confirm_super_marker
 install = "Geser untuk instal"
 repair = "Geser untuk perbaiki"
 change = "Geser untuk ubah"
@@ -554,6 +557,8 @@ switch_and_reboot = "Geser untuk beralih dan mulai ulang"
 remove = "Geser untuk hapus"
 
 [page]
+super_partition = "Partisi super"
+# page_super_marker
 home = "Beranda"
 wlan = "Wi-Fi"
 decrypt = "Dekripsi"
@@ -1373,3 +1378,12 @@ none = "Tidak ada yang dapat diinstal di sini"
 no_usb_drive = "Tidak ada drive USB"
 connect_usb_drive = "Hubungkan drive USB melalui OTG untuk melihat filenya di sini."
 usb_drive_format = "Gunakan drive USB berformat FAT32 atau exFAT. {why}"
+
+[super_partition]
+real = "Ukuran nyata"
+recorded = "Ukuran tercatat"
+behind = "Metadata mencatat ruang lebih sedikit daripada yang dimiliki partisi: ROM yang membutuhkannya tidak akan terpasang."
+fix = "Catat ukuran nyata"
+fix_note = "Menulis ulang satu bidang dan checksum-nya di setiap salinan metadata. Tidak ada yang dihapus."
+resize = "Ubah ukuran ke {size}"
+resize_note = "Membangun ulang tabel partisi, memindahkan vbmeta, dan menghapus cache serta userdata."

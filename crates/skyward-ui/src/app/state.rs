@@ -157,6 +157,15 @@ pub struct State {
     /// The filesystem page's partitions, as the runtime last read them, or
     /// why it could not; none until it has.
     pub filesystems: Option<Result<Vec<FsRow>, String>>,
+    /// Super against its own metadata, as the runtime last read it; none
+    /// until the page has.
+    pub super_facts: Option<Result<SuperFacts, String>>,
+    /// What the super page is to do with what it read.
+    pub super_choice: SuperChoice,
+    /// The step the super page's work is at, while it runs.
+    pub super_progress: Option<String>,
+    /// How that work last ended: the size super has now, or why not.
+    pub super_outcome: Option<Result<String, String>>,
     /// Which of them the page for one shows, and what it is to do to it:
     /// a repair, which leaves what it holds as it is, until another is
     /// chosen.
@@ -264,6 +273,10 @@ impl Default for State {
             job: None,
             relabel: None,
             filesystems: None,
+            super_facts: None,
+            super_choice: SuperChoice::Record,
+            super_progress: None,
+            super_outcome: None,
             fs_chosen: 0,
             fs_action: FsAction::Repair,
             part_work: None,

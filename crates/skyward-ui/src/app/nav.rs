@@ -326,6 +326,12 @@ impl App {
         match s {
             Screen::Mount => vec![Effect::ReadMounts],
             Screen::Filesystems => vec![Effect::ReadFilesystems],
+            Screen::Super => {
+                // What the page said last time it was here is not what it is
+                // to say now: the phone is read again.
+                self.state.super_outcome = None;
+                vec![Effect::ReadSuper]
+            }
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],

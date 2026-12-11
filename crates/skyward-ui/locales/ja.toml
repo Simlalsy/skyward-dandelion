@@ -536,6 +536,9 @@ failed = "スクリーンショットを保存できませんでした：{why}"
 not_kept = "一時保存したスクリーンショットをギャラリーに保存できませんでした：{why}"
 
 [confirm]
+record = "スライドして記録"
+resize = "スライドして変更"
+# confirm_super_marker
 install = "スライドしてインストール"
 repair = "スライドして修復"
 change = "スライドして変更"
@@ -554,6 +557,8 @@ switch_and_reboot = "スライドして切り替えと再起動"
 remove = "スライドして削除"
 
 [page]
+super_partition = "super パーティション"
+# page_super_marker
 home = "ホーム"
 wlan = "Wi-Fi"
 decrypt = "復号"
@@ -1373,3 +1378,12 @@ none = "インストールできるファイルなし"
 no_usb_drive = "USB ドライブなし"
 connect_usb_drive = "OTG で USB ドライブを接続すると、ここにファイルが表示されます。"
 usb_drive_format = "FAT32 または exFAT でフォーマットした USB ドライブを使用してください。{why}"
+
+[super_partition]
+real = "実際のサイズ"
+recorded = "記録されたサイズ"
+behind = "メタデータが記録している容量は実際より小さく、その分を必要とする ROM は書き込めません。"
+fix = "実際のサイズを記録"
+fix_note = "各メタデータの 1 つの項目とそのチェックサムだけを書き換えます。何も消しません。"
+resize = "{size} に変更"
+resize_note = "パーティションテーブルを作り直し、vbmeta を移し、cache と userdata を消去します。"

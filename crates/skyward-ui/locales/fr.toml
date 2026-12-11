@@ -546,6 +546,9 @@ failed = "Impossible d’enregistrer la capture\u00A0: {why}"
 not_kept = "Les captures conservées n’ont pas pu aller dans la galerie\u00A0: {why}"
 
 [confirm]
+record = "Glisser pour enregistrer"
+resize = "Glisser pour redimensionner"
+# confirm_super_marker
 install = "Glisser pour installer"
 repair = "Glisser pour réparer"
 change = "Glisser pour changer"
@@ -564,6 +567,8 @@ switch_and_reboot = "Glisser pour basculer et redémarrer"
 remove = "Glisser pour supprimer"
 
 [page]
+super_partition = "Partition super"
+# page_super_marker
 home = "Accueil"
 wlan = "Wi-Fi"
 decrypt = "Déchiffrement"
@@ -1387,3 +1392,12 @@ none = "Rien à installer ici"
 no_usb_drive = "Aucune clé USB"
 connect_usb_drive = "Connectez une clé USB via OTG pour voir ses fichiers ici."
 usb_drive_format = "Utilisez une clé USB formatée en FAT32 ou exFAT. {why}"
+
+[super_partition]
+real = "Taille réelle"
+recorded = "Taille enregistrée"
+behind = "Les métadonnées enregistrent moins d'espace que la partition n'en a : un ROM qui en a besoin ne s'installera pas."
+fix = "Enregistrer la taille réelle"
+fix_note = "Réécrit un champ et ses sommes de contrôle dans chaque copie des métadonnées. Rien n'est effacé."
+resize = "Redimensionner à {size}"
+resize_note = "Reconstruit la table de partitions, déplace vbmeta et efface cache et userdata."

@@ -1635,3 +1635,37 @@ starts there is a question of hardware, and one upstream OrangeFox image
 covering the whole family is evidence that the family is close enough. To
 settle it, each member's own stock image can be packed with this same
 configuration.
+
+## 46. Super's size, changed from Advanced
+
+When super was made longer at the partition table's level and its own liblp
+metadata still records the old room, a ROM that needs it fails with `Not
+enough free space to expand partition`. That used to take a toolkit on a
+computer and two flashable zips; it is now one page, **Advanced → Super**.
+
+The page shows the **real size** and the **recorded size** (with a note when
+they differ) and lists what can be done:
+
+- **Record the real size** rewrites `block_device.size` and the two SHA-256
+  sums in every metadata copy — slot 0 and 1, primary and backup — and reads
+  each back. Nothing is erased.
+- **Resize to 10, 20, 24 or 32 GiB** rewrites the partition table: super
+  grows, `vbmeta`'s contents move, `cache` and `userdata` follow it, and the
+  first megabyte of each is erased. The new size is then written into the
+  metadata.
+
+Before writing anything it checks the names and that the partitions are laid
+back to back, refuses a size below the room the metadata records or one that
+would leave userdata under 8 GiB, and keeps the old table in
+`/cache/recovery/skyward-table-<time>.bin`. The kernel reads a changed table
+only at the next boot, so the page says to restart into recovery. The logic is
+pure bytes in `crates/skyward-super`, with ten tests on the computer.
+
+**Measured on r29–r31.** This phone's table had super at 20 GiB while its
+metadata recorded 6,476,005,376 bytes (6176 MiB). Recording the real size made
+all four copies read 21,474,836,480; 10 GiB was refused with the reason; 24 GiB
+was applied — super 50,331,648 sectors, vbmeta, cache and userdata moved on,
+userdata 90.54 GiB ending at otp, and all four metadata copies 25,769,803,776 —
+and after the restart the kernel read `/sys/class/block/mmcblk0p38/size =
+50331648` and the recovery came up. Resizing erases cache and userdata: this
+phone's data is gone and needs the ROM flashed again.

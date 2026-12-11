@@ -536,6 +536,9 @@ failed = "截圖儲存失敗：{why}"
 not_kept = "暫存的截圖未能存入相簿：{why}"
 
 [confirm]
+record = "滑動以記錄"
+resize = "滑動以調整"
+# confirm_super_marker
 install = "滑動以安裝"
 repair = "滑動以修復"
 change = "滑動以更換"
@@ -554,6 +557,8 @@ switch_and_reboot = "滑動以切換並重新啟動"
 remove = "滑動以刪除"
 
 [page]
+super_partition = "super 分割區"
+# page_super_marker
 home = "主頁"
 wlan = "Wi-Fi"
 decrypt = "解密"
@@ -1373,3 +1378,12 @@ none = "沒有可安裝的檔案"
 no_usb_drive = "未連接 USB 隨身碟"
 connect_usb_drive = "透過 OTG 連接 USB 隨身碟後，將在此顯示其中的檔案。"
 usb_drive_format = "請使用 FAT32 或 exFAT 格式的 USB 隨身碟。{why}"
+
+[super_partition]
+real = "實際容量"
+recorded = "記錄的容量"
+behind = "分割區內的後設資料記錄的容量比實際小，需要這些空間的 ROM 會刷不進去。"
+fix = "記錄實際容量"
+fix_note = "只改每份後設資料裡的一個欄位和它的校驗和，不刪除任何內容。"
+resize = "調整為 {size}"
+resize_note = "重建分割表、搬移 vbmeta，並清空 cache 與 userdata。"

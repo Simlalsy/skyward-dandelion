@@ -536,6 +536,9 @@ failed = "截图保存失败：{why}"
 not_kept = "暂存的截图未能存入相册：{why}"
 
 [confirm]
+record = "滑动以记录"
+resize = "滑动以调整"
+# confirm_super_marker
 install = "滑动以安装"
 repair = "滑动以修复"
 change = "滑动以更换"
@@ -554,6 +557,8 @@ switch_and_reboot = "滑动以切换并重启"
 remove = "滑动以删除"
 
 [page]
+super_partition = "super 分区"
+# page_super_marker
 home = "主页"
 wlan = "WLAN"
 decrypt = "解密"
@@ -1373,3 +1378,12 @@ none = "暂无可安装的文件"
 no_usb_drive = "未连接 U 盘"
 connect_usb_drive = "通过 OTG 连接 U 盘后，将在此显示其中的文件。"
 usb_drive_format = "请使用 FAT32 或 exFAT 格式的 U 盘。{why}"
+
+[super_partition]
+real = "实际容量"
+recorded = "记录的容量"
+behind = "分区内的元数据记录的容量比实际小，需要这些空间的 ROM 会刷不进去。"
+fix = "记录实际容量"
+fix_note = "只改每份元数据里的一个字段和它的校验和，不删除任何内容。"
+resize = "调整为 {size}"
+resize_note = "重建分区表、搬移 vbmeta，并清空 cache 与 userdata。"

@@ -2479,6 +2479,7 @@ dependencies = [
  "skyward-net",
  "skyward-omapi",
  "skyward-programs",
+ "skyward-super",
  "skyward-sys",
  "skyward-systems",
  "skyward-ui",
@@ -2730,6 +2731,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-super"
+version = "0.5.2"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "skyward-sys"
 version = "0.5.2"
 dependencies = [
@@ -2793,6 +2801,7 @@ dependencies = [
  "skyward-info",
  "skyward-install",
  "skyward-net",
+ "skyward-super",
  "skyward-systems",
  "skyward-vab",
  "svgtypes",

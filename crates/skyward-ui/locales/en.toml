@@ -620,6 +620,9 @@ not_kept = "Kept screenshots couldn't go to the gallery: {why}"
 
 # The swipe-to-confirm controls.
 [confirm]
+record = "Slide to record"
+resize = "Slide to resize"
+# confirm_super_marker
 install = "Slide to install"
 repair = "Slide to repair"
 change = "Slide to change"
@@ -640,6 +643,8 @@ remove = "Slide to remove"
 # What pages are called, both on the rows that open them and in their own
 # titles.
 [page]
+super_partition = "Super partition"
+# page_super_marker
 home = "Home"
 wlan = "Wi-Fi"
 decrypt = "Decrypt"
@@ -1546,3 +1551,12 @@ none = "Nothing here to install"
 no_usb_drive = "No USB drive"
 connect_usb_drive = "Connect a USB drive through OTG to see its files here."
 usb_drive_format = "Use a USB drive formatted as FAT32 or exFAT. {why}"
+
+[super_partition]
+real = "Real size"
+recorded = "Recorded size"
+behind = "The metadata records less room than the partition has: a ROM that needs the room will not flash."
+fix = "Record the real size"
+fix_note = "Rewrites one field and its checksums in every metadata copy. Nothing is erased."
+resize = "Resize to {size}"
+resize_note = "Rebuilds the partition table, moves vbmeta and erases cache and userdata."

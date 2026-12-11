@@ -243,8 +243,11 @@ impl App {
                 self.state.fs_action = FsAction::Repair;
                 self.open(Screen::Filesystem);
             }
-            Action::ChooseFs(choice) => {
-                let row = self.fs_row().expect("the page of a partition shows one that was read");
+            Action::PickSuper(choice) => {
+                self.state.super_choice = choice;
+                self.refresh();
+            }
+            Action::ChooseFs(choice) => {                let row = self.fs_row().expect("the page of a partition shows one that was read");
                 let action = match choice {
                     FsChoice::Repair => FsAction::Repair,
                     FsChoice::Remake(k) => FsAction::Remake(row.others[k].clone()),
@@ -795,6 +798,7 @@ impl App {
             Confirm::DeleteEntry => fx.push(Effect::Delete(self.entry_path())),
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
+            Confirm::Super => fx.push(Effect::ApplySuper(self.state.super_choice)),
             Confirm::Relabel => match self.state.data {
                 Data::Open | Data::Locked { .. } => fx.push(Effect::Relabel),
                 Data::Opening => self.say(l.pick(DATA_OPENING), now),

@@ -9,8 +9,8 @@ use crate::partwork;
 use crate::pty;
 use crate::readings::{Reading, Readings};
 use crate::secure;
-use crate::services;
-use crate::settings;
+use crate::services;use crate::settings;
+use crate::superwork;
 use crate::systems;
 use crate::updates;
 use crate::wipe::{self, Eraser, Step};
@@ -37,7 +37,7 @@ use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
-    RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
+    RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, SuperChoice, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
     INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
@@ -2704,6 +2704,11 @@ impl Pages<'_> {
             Effect::StopRelabel => self.relabeler.as_ref().context("there is no relabeling to stop")?.stop(),
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
+            // Super's own metadata is read from the disk, and written to it,
+            // without a worker: the writes take a moment and the page says
+            // what happened.
+            Effect::ReadSuper => self.app.set_super_facts(superwork::facts().map(Into::into).map_err(|e| format!("{e:#}"))),
+            Effect::ApplySuper(choice) => self.super_apply(choice)?,
             Effect::Filesystem { name, action } => self.filesystem(&name, action, now)?,
             Effect::Backup { parts, place, compress, verify } => self.back_up(parts, place, compress, verify, now)?,
             Effect::Restore { place, name, parts } => self.restore(place, &name, parts, now)?,
@@ -2984,8 +2989,27 @@ impl Pages<'_> {
     /// reset, as the system asks for one; the rest is work on one
     /// partition. Opening the data partition and working on it are not to
     /// cross, and file transfer lets internal storage go first.
-    fn filesystem(&mut self, name: &str, action: FsAction, now: u64) -> Result<()> {
-        ensure!(self.eraser.is_none() && self.part_worker.is_none(), "work on partitions is under way already");
+    /// Super's metadata made to record the room the partition has, or super
+    /// made another size: done here rather than in a worker, since the writes
+    /// take moments and the page says what happened after each one.
+    fn super_apply(&mut self, choice: SuperChoice) -> Result<()> {
+        self.app.super_started("super: starting");
+        let outcome = {
+            let app = &mut self.app;
+            let mut report = move |said: &str| {
+                let _ = skyward_sys::kmsg(said);
+                app.super_said(said);
+            };
+            match choice {
+                SuperChoice::Record => superwork::record_real(&mut report),
+                SuperChoice::Resize(mib) => superwork::resize(mib, &mut report),
+            }
+        };
+        self.app.super_ended(outcome.map_err(|e| format!("{e:#}")));
+        Ok(())
+    }
+
+    fn filesystem(&mut self, name: &str, action: FsAction, now: u64) -> Result<()> {        ensure!(self.eraser.is_none() && self.part_worker.is_none(), "work on partitions is under way already");
         if name == DATA_PARTITION && self.decryptor.is_some() {
             self.app.report(self.app.state.lang.pick(DATA_OPENING), now);
             return Ok(());

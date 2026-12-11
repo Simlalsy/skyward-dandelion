@@ -541,6 +541,9 @@ failed = "Không lưu được ảnh chụp màn hình: {why}"
 not_kept = "Không đưa được ảnh chụp màn hình đã giữ vào thư viện: {why}"
 
 [confirm]
+record = "Trượt để ghi"
+resize = "Trượt để đổi"
+# confirm_super_marker
 install = "Trượt để cài"
 repair = "Trượt để sửa"
 change = "Trượt để đổi"
@@ -559,6 +562,8 @@ switch_and_reboot = "Trượt để chuyển và khởi động lại"
 remove = "Trượt để gỡ"
 
 [page]
+super_partition = "Phân vùng super"
+# page_super_marker
 home = "Trang chủ"
 wlan = "Wi-Fi"
 decrypt = "Giải mã"
@@ -1380,3 +1385,12 @@ none = "Không có gì để cài ở đây"
 no_usb_drive = "Không có ổ USB"
 connect_usb_drive = "Kết nối ổ USB qua OTG để xem các tệp của nó tại đây."
 usb_drive_format = "Hãy dùng ổ USB định dạng FAT32 hoặc exFAT. {why}"
+
+[super_partition]
+real = "Kích thước thực"
+recorded = "Kích thước đã ghi"
+behind = "Siêu dữ liệu ghi ít dung lượng hơn phân vùng có: ROM cần chỗ đó sẽ không cài được."
+fix = "Ghi lại kích thước thực"
+fix_note = "Ghi lại một trường và các tổng kiểm trong mỗi bản siêu dữ liệu. Không xóa gì cả."
+resize = "Đổi thành {size}"
+resize_note = "Dựng lại bảng phân vùng, di chuyển vbmeta và xóa cache cùng userdata."

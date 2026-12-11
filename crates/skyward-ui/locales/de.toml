@@ -541,6 +541,9 @@ failed = "Screenshot konnte nicht gespeichert werden: {why}"
 not_kept = "Aufbewahrte Screenshots kamen nicht in die Galerie: {why}"
 
 [confirm]
+record = "Zum Aufzeichnen schieben"
+resize = "Zum Ändern schieben"
+# confirm_super_marker
 install = "Zum Installieren schieben"
 repair = "Zum Reparieren schieben"
 change = "Zum Ändern schieben"
@@ -559,6 +562,8 @@ switch_and_reboot = "Zum Wechseln und Neustarten schieben"
 remove = "Zum Entfernen schieben"
 
 [page]
+super_partition = "Super-Partition"
+# page_super_marker
 home = "Startseite"
 wlan = "WLAN"
 decrypt = "Entschlüsseln"
@@ -1380,3 +1385,12 @@ none = "Hier gibt es nichts zu installieren"
 no_usb_drive = "Kein USB-Stick"
 connect_usb_drive = "Schließe einen USB-Stick über OTG an, um seine Dateien hier zu sehen."
 usb_drive_format = "Nutze einen USB-Stick, der mit FAT32 oder exFAT formatiert ist. {why}"
+
+[super_partition]
+real = "Tatsächliche Größe"
+recorded = "Aufgezeichnete Größe"
+behind = "Die Metadaten zeichnen weniger Platz auf, als die Partition hat: ein ROM, das ihn braucht, lässt sich nicht flashen."
+fix = "Die tatsächliche Größe aufzeichnen"
+fix_note = "Schreibt ein Feld und seine Prüfsummen in jeder Metadatenkopie neu. Nichts wird gelöscht."
+resize = "Auf {size} ändern"
+resize_note = "Baut die Partitionstabelle neu auf, verschiebt vbmeta und löscht cache und userdata."

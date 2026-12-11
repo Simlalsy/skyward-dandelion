@@ -541,6 +541,9 @@ failed = "Ekran görüntüsü kaydedilemedi: {why}"
 not_kept = "Saklanan ekran görüntüleri galeriye eklenemedi: {why}"
 
 [confirm]
+record = "Kaydetmek için kaydır"
+resize = "Boyutlandırmak için kaydır"
+# confirm_super_marker
 install = "Yüklemek için kaydırın"
 repair = "Onarmak için kaydırın"
 change = "Değiştirmek için kaydırın"
@@ -559,6 +562,8 @@ switch_and_reboot = "Geçip yeniden başlatmak için kaydırın"
 remove = "Kaldırmak için kaydırın"
 
 [page]
+super_partition = "super bölümü"
+# page_super_marker
 home = "Ana sayfa"
 wlan = "Wi-Fi"
 decrypt = "Şifreyi çöz"
@@ -1380,3 +1385,12 @@ none = "Burada yüklenecek bir şey yok"
 no_usb_drive = "USB bellek yok"
 connect_usb_drive = "Dosyalarını burada görmek için OTG ile bir USB bellek bağlayın."
 usb_drive_format = "FAT32 veya exFAT olarak biçimlendirilmiş bir USB bellek kullanın. {why}"
+
+[super_partition]
+real = "Gerçek boyut"
+recorded = "Kayıtlı boyut"
+behind = "Üstveri, bölümün sahip olduğundan az yer kaydediyor: o yere ihtiyaç duyan bir ROM yüklenmez."
+fix = "Gerçek boyutu kaydet"
+fix_note = "Her üstveri kopyasında bir alanı ve sağlama toplamlarını yeniden yazar. Hiçbir şey silinmez."
+resize = "{size} olarak boyutlandır"
+resize_note = "Bölüm tablosunu yeniden kurar, vbmeta'yı taşır, cache ve userdata'yı siler."
