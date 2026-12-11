@@ -37,6 +37,24 @@ recovery itself is built on the phone's stock Android 11 image.
 | Program logs | from r23 `logd` runs, the phone's own programs can write to it (`logdw` is 0222), and what it holds is written to `/cache/recovery/log` — turned over to `last_log` when the next boot starts: a program running as uid 1000 wrote a line that was still there after a reboot. From r25 the kernel's own log is in the same file, read from `/dev/kmsg` and starting at the boot's first line |
 | Who built it | About page: built by Simlalsy, original Skyward by kirklin |
 
+## What this port adds to upstream
+
+Upstream Skyward runs on many phones; this fork is the port to one of them. Beyond the device
+configuration, the work below is this fork's own: some of it is new code, and some of it is an
+upstream feature this port had to bring up on this phone.
+
+| Added here | What it does |
+|---|---|
+| One image for the blossom family | `dandelion`, `angelica`, `angelican`, `angelicain` and `cattail` are read from `androidboot.hwname`, and the image calls itself by the name the phone reports ([§45](docs/dandelion.md#45-one-image-serves-the-blossom-family)) |
+| MediaTek baseband and EFS backup | `nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2` and `persist` back up the IMEI and radio calibration, the runtime NV, the modem's protected storage, and the WLAN and sensor calibration |
+| The super page | GB/MB size fields, recording the real size in the metadata, restoring the factory 4.5 GiB layout or the table the last resize replaced ([§46](docs/dandelion.md#46-supers-size-changed-from-advanced), [§47](docs/dandelion.md#47-the-factory-size-the-phone-came-with-is-the-builds-to-say)) |
+| A data partition with no filesystem | the page says so, and offers formatting data without the factory reset, which would stop on the cache partition the log lives in |
+| The recovery's own partition table | a `[table]` in the device configuration opens data when the phone's own table (a file of `/vendor`) is out of reach; erasing and formatting are refused while it is in use, with the reason on screen |
+| A check without its program | opening data runs `fsck.f2fs`, which only the installed system carries; where it cannot be reached the mount goes ahead and the kernel decides |
+| The log on disk | what `logd` holds and the kernel's own ring go to `/cache/recovery/log`, turned over to `last_log` on the next boot ([§42](docs/dandelion.md#42-the-log-survives-the-reboot-what-logd-holds-written-down), [§43](docs/dandelion.md#43-the-kernels-own-log-goes-in-the-file-too)) |
+| MTP, installs and decryption on this phone | MTP transfers and deletes through the kernel's `mtp.gs` rather than functionfs, zip install and `adb sideload` through the recovery's own installer, and FBE v1 decryption through Keymaster 4.0 HIDL |
+| 15 languages | every page this port adds is translated into all fifteen, and the language is chosen on screen |
+
 The installer, the module loader, dual boot and the rest of the recovery are the upstream
 project's work; its features are documented in
 [kirklin/skyward](https://github.com/kirklin/skyward).

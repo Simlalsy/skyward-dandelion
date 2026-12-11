@@ -35,6 +35,22 @@ recovery。
 | 程序日志 | r23 起 recovery 的 `logd` 能跑，手机自己的程序写得进去（`logdw` 是 0222），它收下的内容写进 `/cache/recovery/log`，下一次开机时翻成 `last_log`：一个以 uid 1000 运行的程序写的行，重启之后还在。r25 起内核自己那份日志也进同一个文件，从 `/dev/kmsg` 读，开头就是内核的第一行 |
 | 署名信息 | 「关于」页：构建者 Simlalsy，原著者 kirklin |
 
+## 这个移植相对上游新增了什么
+
+上游 Skyward 面向一批机型；本仓库是它在红米 9A 上的移植。除了设备配置，下面这些是本移植自己的活：一部分是新代码，一部分是把上游已有的功能在这台手机上真正打通。
+
+| 本移植新增 | 作用 |
+|---|---|
+| 一个镜像服务 blossom 一族 | `dandelion`、`angelica`、`angelican`、`angelicain`、`cattail` 由内核命令行里的 `androidboot.hwname` 认出来，镜像按手机自报的代号称呼自己（[§45](docs/dandelion.zh-CN.md#45-一个镜像服务-blossom-一族)） |
+| 联发科基带与 EFS 备份 | 备份 `nvram`、`nvdata`、`nvcfg`、`protect1`、`protect2`、`persist`：IMEI 与射频校准、运行时 NV、modem 的保护存储、WLAN 与传感器校准 |
+| super 分区页 | GB / MB 两种单位输入、把实际容量记录进元数据、还原原厂 4.5 GiB 布局、还原被替换的分区表（[§46](docs/dandelion.zh-CN.md#46-super-分区的大小高级里直接改)、[§47](docs/dandelion.zh-CN.md#47-原厂-super-大小交给设备配置来说)） |
+| data 分区没有文件系统时 | 页面直接说明，并提供「格式化 data 分区」；不依赖恢复出厂设置——恢复出厂会停在 recovery 放日志的 cache 分区上 |
+| recovery 自带的兜底分区表 | 手机自己的分区表（`/vendor` 里的文件）读不到时，用设备配置里的 `[table]` 把 data 打开；用兜底表时拒绝擦除与格式化，并把原因写在屏幕上 |
+| fsck 程序不可达时 | 打开 data 要跑 `fsck.f2fs`，这个程序只在已安装的系统里；找不到就不跑、直接挂载，由内核判定 |
+| 日志落盘 | `logd` 收下的内容与内核自己的环形缓冲都写进 `/cache/recovery/log`，下一次开机翻成 `last_log`（[§42](docs/dandelion.zh-CN.md#42-日志活过重启把-logd-手里的东西写下来)、[§43](docs/dandelion.zh-CN.md#43-内核自己那份日志也进文件)） |
+| 本机打通 MTP、卡刷与解密 | MTP 的传输与删除走内核自己的 `mtp.gs`（不是 functionfs）；卡刷与 `adb sideload` 走 recovery 自己的安装器；FBE v1 解密走 Keymaster 4.0 HIDL 与手机的 TEE |
+| 15 种语言 | 本移植新增的页面全部译成 15 种语言，界面里可以切换 |
+
 安装器、模块加载、双系统等其余功能来自上游项目，详见
 [kirklin/skyward](https://github.com/kirklin/skyward)。
 

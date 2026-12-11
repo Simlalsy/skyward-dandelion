@@ -1669,3 +1669,87 @@ userdata 90.54 GiB ending at otp, and all four metadata copies 25,769,803,776 �
 and after the restart the kernel read `/sys/class/block/mmcblk0p38/size =
 50331648` and the recovery came up. Resizing erases cache and userdata: this
 phone's data is gone and needs the ROM flashed again.
+
+## 47. The factory size the phone came with is the build's to say
+
+§46's page resized super to one of four fixed sizes. The size then moved to a
+slider, and this round replaces it with a number in either of the units the
+phone counts in. It also adds the factory layout the code knew and the page
+could not offer: super back to the 4.5 GiB the phone shipped with.
+
+**Two rows, one size.** Under a heading of its own, **Size adjustment**, super's
+size is two rows: one in gigabytes, written to two decimals with 0.01 GB as
+its smallest step; one in megabytes, the unit the partition table counts in,
+written whole. Tapping either row opens the keyboard in that row's unit, with
+the unit drawn at the far end of the box; the number typed is turned into
+whole mebibytes, and both rows write the same size when the page comes back.
+The slider, its icon and its key hint are gone. The two sizes at the top, the
+room super has and the room its metadata records, now read in gigabytes to
+two decimals as well. What each choice does is written under the confirm
+track, at the bottom of the page.
+
+**The factory table, put back.** **Restore the stock sizes** writes the table
+back to the factory layout: super back to 4.5 GiB, vbmeta's contents at the
+factory address, cache and userdata back where the scatter puts them, the
+first megabyte of each erased, and super's metadata repointed to the same
+room in the same pass. Unlike a resize it may go below the room the metadata
+records, since that metadata is written in the same pass and nothing is left
+recorded past the end of the partition.
+
+**Where 4.5 GiB comes from.** Two independent figures agree. The stock
+package's `super.img` is a sparse image whose header counts
+`total_blks = 1,179,648` blocks of 4 KiB — 4,831,838,208 bytes — and the
+scatter file gives `super` `partition_size = 0x120000000` and starts `vbmeta`
+at `0x17d000000`, which is super's own start (`0x5d000000`, 3,047,424
+sectors) plus exactly that room, 6,392,119,296 bytes.
+
+**Put back the table it replaced.** It no longer goes through the arithmetic a
+resize uses, which refuses a room below what the metadata records: it writes
+the table itself, its vbmeta, and the room the metadata recorded when the
+table was made, so a table of any capacity can be put back. Nothing is erased,
+and cache and userdata stay as the resize left them. It checks first that the
+table on the phone is the one the kept layout produced, since a table from
+another layout would move partitions onto each other.
+
+**The figure is the build's to give.** The 4,831,838,208 bytes are no longer
+only a constant in the code: `devices/dandelion.toml` gives
+`[super] stock = 4831838208`, `main.rs` hands it to `skyward-super` at startup
+through `set_stock()`, and the page and the restore ask `stock()`. The
+constant remains as the figure for a build whose configuration says nothing.
+The reason is the storage size: the phone maker lays the partitions out again
+for the 64 GB and 32 GB builds, so the room this recovery was measured with is
+only certainly the factory's on the 128 GB build. The configuration is checked
+when it is read: the room must be at least 512 MiB and a multiple of 4096.
+
+**Measured on r32 (2026-12-11).** The page wrote the size in both units — the
+gigabyte row read `24.00 GB`, and a number typed in either row filled the
+other. **Restore the stock sizes** was then run: the table went back to the
+scatter's addresses, and after a reboot the kernel read super as 9,437,184
+sectors and put vbmeta, cache and userdata at 12,484,608, 12,500,992 and
+13,385,728 — the factory scatter's own figures.
+
+**When the metadata is gone.** A super whose metadata area has been zeroed has
+no geometry table to read, and the mount says so: `both geometry copies are
+damaged; primary: bad magic 0x0`. The page cannot help there: it has no table
+to read. Writing back a 2 MiB head sample of the factory super, the 4.5 GiB
+one, gives the partition its geometry table again. The ROM's own installer
+then wrote the room it needed into the metadata — 6 GiB, which `lpdump` read
+as `Size: 6442450944 bytes`.
+
+**Nothing that erases runs from the table the recovery carries.** A phone
+whose super holds nothing keeps no `/vendor`, and the table a phone keeps is a
+file of that partition: the recovery then reads the one it was built with.
+Erasing, the factory reset and the format-data path all stop there and say
+which table is in use, since a line of the configuration is no promise of
+which partition is which. Measured on r34 (2026-12-12) with super's metadata
+zeroed: the wipe page's slide left the page as it was and showed the note
+`手机自己的分区表读不到，正在使用 recovery 自带的表；清除与格式化已停用`.
+
+**Whether the phone's own table is in reach is read each time.** The first
+build to carry that guard asked a flag that only a table read sets, so a boot
+that had read no table answered "the phone's own" and the guard let the work
+through: on the phone the factory reset started and unmounted data and cache
+before it stopped on a data partition it could not open. r34 reads the table
+at the moment of the action instead, and a read that falls back answers that
+the recovery's own table is in use. Nothing that erases had written: the data
+partition still held its f2fs superblock, and cache still held its files.
