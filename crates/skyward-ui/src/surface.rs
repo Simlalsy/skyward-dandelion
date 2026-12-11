@@ -1228,6 +1228,10 @@ pub mod fb {
             if self.power != Power::On {
                 self.blank(FB_BLANK_UNBLANK)?;
                 self.power = Power::On;
+                // A panel that has just been turned back on shows the first
+                // page, whatever was panned before the blank, so the frame
+                // after a wake must not be painted into it.
+                self.page = 0;
             }
             // Draw into a page the panel is not showing, then pan to it: the
             // beam reads one screenful while the next is written.

@@ -1217,6 +1217,8 @@ afterwards:
   reporting more virtual height than it mapped cannot take the painter past the
   end of the mapping;
 - `present` paints page `(shown + 1) % pages` and sets `yoffset = page * yres`;
+- a panel that has just been turned back on shows the first page again, so the
+  frame after a wake is painted into the next one rather than into that;
 - with one page nothing changes from before.
 
 The row copy moved out of `present` into `paint_frame`, which the tests drive:
