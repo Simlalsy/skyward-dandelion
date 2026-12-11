@@ -183,6 +183,28 @@ mod spr {
     }
 }
 
+/// Paint a frame onto the memory a panel scans out of. `src` holds `w`×`h`
+/// pixels of RGBA, tightly packed; the frame goes in from byte `base`, its
+/// rows `pitch` bytes apart, with red and blue swapped where the panel wants
+/// them that way. What the pitch leaves past the frame's width is left as it
+/// was: the panel never shows it, and it belongs to the row, not to us.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn paint_frame(dst: &mut [u8], src: &[u8], w: u32, h: u32, pitch: usize, base: usize, bgra: bool) {
+    let row = w as usize * 4;
+    for y in 0..h as usize {
+        let from = y * row;
+        let to = base + y * pitch;
+        let (line, given) = (&mut dst[to..to + row], &src[from..from + row]);
+        if bgra {
+            for (out, pixel) in line.as_chunks_mut::<4>().0.iter_mut().zip(given.as_chunks::<4>().0) {
+                *out = [pixel[2], pixel[1], pixel[0], pixel[3]];
+            }
+        } else {
+            line.copy_from_slice(given);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +218,50 @@ mod tests {
         assert_eq!(SdeMode::find(ISHTAR, "1440x3200x120cmd").unwrap(), SdeMode { mixers: 2, dsc: true });
         assert_eq!(SdeMode::find(ISHTAR, "1080x2400x60cmd").unwrap(), SdeMode { mixers: 1, dsc: false });
         assert!(SdeMode::find(ISHTAR, "1440x3200x90cmd").is_err());
+    }
+
+    /// A frame painted into the memory the panel reads, one page in.
+    fn painted(w: u32, h: u32, pitch: usize, base: usize, bgra: bool) -> Vec<u8> {
+        let pages = (base / (pitch * h as usize) + 1).max(1);
+        let mut dst = vec![0xEEu8; pitch * h as usize * pages];
+        let src: Vec<u8> = (0..w as usize * h as usize).flat_map(|i| [(i & 0x3F) as u8, 0x80, 0x40, 0xFF]).collect();
+        paint_frame(&mut dst, &src, w, h, pitch, base, bgra);
+        dst
+    }
+
+    #[test]
+    fn a_frame_is_painted_row_by_row_at_the_pitch_the_panel_reads() {
+        let (w, h, pitch) = (4u32, 3u32, 4 * 4 + 8);
+        let dst = painted(w, h, pitch, 0, false);
+        for y in 0..h as usize {
+            let row = &dst[y * pitch..y * pitch + w as usize * 4];
+            let want: Vec<u8> = (0..w as usize)
+                .flat_map(|i| {
+                    let n = y * w as usize + i;
+                    [(n & 0x3F) as u8, 0x80, 0x40, 0xFF]
+                })
+                .collect();
+            assert_eq!(row, &want[..], "row {y}");
+            let gap = &dst[y * pitch + w as usize * 4..(y + 1) * pitch];
+            assert!(gap.iter().all(|&b| b == 0xEE), "the padding past the width of row {y} is left alone");
+        }
+    }
+
+    #[test]
+    fn a_page_is_painted_without_spilling_into_the_neighbours() {
+        let (w, h, pitch) = (4u32, 3u32, 4 * 4);
+        let page = 2;
+        let base = page * pitch * h as usize;
+        let dst = painted(w, h, pitch, base, false);
+        assert!(dst[..base].iter().all(|&b| b == 0xEE), "the pages before are untouched");
+        assert!(dst[base + pitch * h as usize..].iter().all(|&b| b == 0xEE), "the pages after are untouched");
+        assert_eq!(&dst[base..base + 4], [0x00, 0x80, 0x40, 0xFF], "the page holds the frame from its first row");
+    }
+
+    #[test]
+    fn a_panel_that_wants_bgra_gets_its_red_and_blue_swapped() {
+        let dst = painted(2, 1, 8, 0, true);
+        assert_eq!(&dst[..8], [0x40, 0x80, 0x00, 0xFF, 0x40, 0x80, 0x01, 0xFF]);
     }
 }
 
@@ -924,7 +990,7 @@ pub mod kms {
 #[cfg(target_os = "android")]
 pub mod fb {
     use crate::canvas::Canvas;
-    use crate::surface::Surface;
+    use crate::surface::{paint_frame, Surface};
     use anyhow::{anyhow, Context, Result};
     use std::fs::{File, OpenOptions};
     use std::os::unix::io::AsRawFd;
@@ -1014,6 +1080,12 @@ pub mod fb {
         var: VarScreeninfo,
         power: Power,
         summary: String,
+        /// How many whole screens the virtual height holds. The panel pans
+        /// between them, so a frame is drawn into a page it is not showing
+        /// and panned on afterwards, instead of being drawn under its beam.
+        pages: u32,
+        /// The page the panel is showing.
+        page: u32,
     }
 
     impl FbSurface {
@@ -1041,6 +1113,11 @@ pub mod fb {
             }
             let pitch = fix.line_length as usize;
             let len = (fix.smem_len as usize).max(pitch * var.yres_virtual as usize);
+            // A virtual height of more than one screen is memory to pan
+            // between: writing into the page on show would tear it. Only the
+            // pages the mapping really holds are used.
+            let held = len / (pitch * var.yres as usize).max(1);
+            let pages = (var.yres_virtual / var.yres).max(1).min(held.max(1) as u32);
             let map = unsafe {
                 libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0)
             };
@@ -1058,9 +1135,9 @@ pub mod fb {
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/skyward/run/fb.log") {
                     let _ = writeln!(
                         f,
-                        "id={id:?} xres={} yres={} xvirt={} yvirt={} xoff={} yoff={} bpp={} stride={} smem={} rgba_offsets={},{},{},{}",
+                        "id={id:?} xres={} yres={} xvirt={} yvirt={} xoff={} yoff={} bpp={} stride={} smem={} pages={} rgba_offsets={},{},{},{}",
                         var.xres, var.yres, var.xres_virtual, var.yres_virtual, var.xoffset, var.yoffset, var.bits_per_pixel,
-                        fix.line_length, fix.smem_len, var.red.offset, var.green.offset, var.blue.offset, var.transp.offset
+                        fix.line_length, fix.smem_len, pages, var.red.offset, var.green.offset, var.blue.offset, var.transp.offset
                     );
                 }
             }
@@ -1076,6 +1153,8 @@ pub mod fb {
                 var,
                 power: Power::Off,
                 summary,
+                pages,
+                page: 0,
             };
             s.blank(FB_BLANK_UNBLANK)?;
             s.power = Power::On;
@@ -1089,9 +1168,9 @@ pub mod fb {
             Ok(())
         }
 
-        fn pan(&mut self) -> Result<()> {
+        fn pan(&mut self, page: u32) -> Result<()> {
             self.var.xoffset = 0;
-            self.var.yoffset = 0;
+            self.var.yoffset = page * self.h;
             if unsafe { libc::ioctl(self.file.as_raw_fd(), FBIOPAN_DISPLAY, &self.var) } < 0 {
                 return Err(std::io::Error::last_os_error()).context("FBIOPAN_DISPLAY");
             }
@@ -1150,20 +1229,16 @@ pub mod fb {
                 self.blank(FB_BLANK_UNBLANK)?;
                 self.power = Power::On;
             }
-            let row = self.w as usize * 4;
-            let dst = unsafe { std::slice::from_raw_parts_mut(self.map, self.len) };
-            for y in 0..self.h as usize {
-                let src = &canvas.data[y * row..(y + 1) * row];
-                let out = &mut dst[y * self.pitch..y * self.pitch + row];
-                if self.bgra {
-                    for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-                        *o = [s[2], s[1], s[0], s[3]];
-                    }
-                } else {
-                    out.copy_from_slice(src);
-                }
+            // Draw into a page the panel is not showing, then pan to it: the
+            // beam reads one screenful while the next is written.
+            let page = if self.pages > 1 { (self.page + 1) % self.pages } else { 0 };
+            let base = page as usize * self.h as usize * self.pitch;
+            {
+                let dst = unsafe { std::slice::from_raw_parts_mut(self.map, self.len) };
+                paint_frame(dst, &canvas.data, self.w, self.h, self.pitch, base, self.bgra);
             }
-            self.pan()?;
+            self.pan(page)?;
+            self.page = page;
             Ok(())
         }
 
