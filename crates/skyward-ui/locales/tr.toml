@@ -264,6 +264,7 @@ repaired = "Onarıldı"
 formatted = "Biçimlendirildi"
 
 [mount]
+own_table = "Telefonun kendi tablosuna ulaşılamıyor; kurtarma kendi tablosunu kullanıyor, temizleme ve biçimlendirme kapalı"
 partitions = "Bölümler"
 unreadable = "Bölümler okunamadı"
 none = "Bağlanacak bölüm yok"

@@ -2619,21 +2619,31 @@ impl Pages<'_> {
                 power(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
-            Effect::FactoryReset => self.reset_asked(now)?,
-            Effect::Wipe(chosen) => self.wipe(chosen, now)?,
+            Effect::FactoryReset => {
+                if !self.own_table(now) {
+                    self.reset_asked(now)?;
+                }
+            }
+            Effect::Wipe(chosen) => {
+                if !self.own_table(now) {
+                    self.wipe(chosen, now)?;
+                }
+            }
             // The data partition made afresh as f2fs, and nothing else: a
             // partition with no filesystem is what a resize leaves, and the
             // cache the wipe page would clear is mounted here.
             Effect::FormatData => {
-                self.erase_leaves = false;
-                match wipe::remake_data("f2fs") {
-                    Ok(remake) => {
-                        self.app.erase_started(false, false, remake.steps().into_iter().map(part).collect());
-                        self.eraser = Some(Eraser::start(move |tell| remake.carry_out(tell))?);
-                    }
-                    Err(stop) => {
-                        self.app.erase_started(false, false, Vec::new());
-                        self.eraser = Some(Eraser::stopped(stop)?);
+                if !self.own_table(now) {
+                    self.erase_leaves = false;
+                    match wipe::remake_data("f2fs") {
+                        Ok(remake) => {
+                            self.app.erase_started(false, false, remake.steps().into_iter().map(part).collect());
+                            self.eraser = Some(Eraser::start(move |tell| remake.carry_out(tell))?);
+                        }
+                        Err(stop) => {
+                            self.app.erase_started(false, false, Vec::new());
+                            self.eraser = Some(Eraser::stopped(stop)?);
+                        }
                     }
                 }
             }
@@ -2864,6 +2874,20 @@ impl Pages<'_> {
     }
 
     /// Erase all user data, as the page the system's request showed asks.
+    /// Whether the recovery works from the table it carries rather than the
+    /// phone's own. Nothing that erases may run from a table that is not the
+    /// phone's: it is not what the phone says about itself, and a line read
+    /// from a configuration is no promise of which partition is which.
+    fn own_table(&mut self, now: u64) -> bool {
+        if !skyward_block::fstab::on_fallback() {
+            return false;
+        }
+        let lang = self.app.state.lang;
+        let said = skyward_ui::fmt::own_table(lang);
+        self.app.report(&said, now);
+        true
+    }
+
     fn reset_asked(&mut self, now: u64) -> Result<()> {
         ensure!(self.eraser.is_none(), "erasing is under way already");
         if !withhold(&mut self.transfer, &mut self.app, now)? {

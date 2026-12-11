@@ -311,6 +311,7 @@ repaired = "Repaired"
 formatted = "Formatted"
 
 [mount]
+own_table = "The phone's own table is out of reach, so the recovery works from its own; clearing and formatting are off"
 partitions = "Partitions"
 unreadable = "Couldn't read the partitions"
 none = "No partitions to mount"

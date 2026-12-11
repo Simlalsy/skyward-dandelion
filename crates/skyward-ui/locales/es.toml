@@ -264,6 +264,7 @@ repaired = "Reparada"
 formatted = "Formateada"
 
 [mount]
+own_table = "No se puede leer la tabla del propio teléfono; la recuperación usa la suya, borrar o formatear está desactivado"
 partitions = "Particiones"
 unreadable = "No se pudieron leer las particiones"
 none = "No hay particiones para montar"

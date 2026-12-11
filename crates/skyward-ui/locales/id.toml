@@ -264,6 +264,7 @@ repaired = "Diperbaiki"
 formatted = "Diformat"
 
 [mount]
+own_table = "Tabel milik ponsel tidak terjangkau; pemulihan memakai tabelnya sendiri, menghapus dan memformat dimatikan"
 partitions = "Partisi"
 unreadable = "Tidak dapat membaca partisi"
 none = "Tidak ada partisi untuk di-mount"

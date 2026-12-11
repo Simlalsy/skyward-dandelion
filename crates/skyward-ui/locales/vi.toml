@@ -264,6 +264,7 @@ repaired = "Đã sửa"
 formatted = "Đã định dạng"
 
 [mount]
+own_table = "Không đọc được bảng của chính điện thoại; công cụ khôi phục dùng bảng của mình, xoá và định dạng bị tắt"
 partitions = "Phân vùng"
 unreadable = "Không đọc được phân vùng"
 none = "Không có phân vùng nào để gắn kết"

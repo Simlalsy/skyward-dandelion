@@ -264,6 +264,7 @@ repaired = "已修復"
 formatted = "已格式化"
 
 [mount]
+own_table = "手機自己的分區表讀不到，正在使用 recovery 自帶的表；清除與格式化已停用"
 partitions = "分割區"
 unreadable = "無法讀取分割區"
 none = "沒有可掛載的分割區"

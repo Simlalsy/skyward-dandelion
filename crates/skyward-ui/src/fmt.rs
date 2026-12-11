@@ -1112,6 +1112,12 @@ pub fn mount_first(l: Lang, base: &str) -> String {
     texts::mount::first(l, base)
 }
 
+/// The phone's own table is out of reach, so the recovery works from its
+/// own, and nothing that erases may run.
+pub fn own_table(l: Lang) -> String {
+    l.pick(texts::mount::OWN_TABLE).to_string()
+}
+
 /// The installed system's SELinux rules could not be read, as the system
 /// says why.
 pub fn rules_unread(l: Lang, why: &str) -> String {

@@ -56,9 +56,19 @@ pub fn entries(text: &str) -> Vec<Entry> {
 /// the table a phone keeps is a file of that partition.
 static FALLBACK: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
 
+/// Whether the table last read was the recovery's own rather than the
+/// phone's: nothing that erases may run from a table that is not the phone's.
+static OWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Give the recovery's own table, read where the phone's own is missing.
 pub fn fall_back(text: &str) {
     let _ = FALLBACK.set(entries(text));
+}
+
+/// Whether the table the recovery works from is its own, the phone's own
+/// being out of reach.
+pub fn on_fallback() -> bool {
+    OWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Every entry of the phone's own table, read from wherever the table is.
@@ -85,6 +95,7 @@ fn table() -> Result<Vec<Entry>> {    let mut out = Vec::new();
         }
     }
     if out.is_empty() && let Some(fallback) = FALLBACK.get() {
+        OWN.store(true, std::sync::atomic::Ordering::Relaxed);
         out.extend(fallback.iter().cloned());
     }
     Ok(out)
