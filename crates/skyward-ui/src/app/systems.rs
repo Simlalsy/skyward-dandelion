@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn the_second_system_waits_for_an_update_in_flight_and_the_main_one_does_not() {
-        let (f, i) = (fonts(), DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() });
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(skyward_vab::Slot::A), snapshot: SnapshotState::Snapshotted, ..info() });
         let mut app = systems_page(&f, &i, two_systems());
         tap(&mut app, &f, &i, Action::PickSystem(Who::Other));
         assert!(!swipes(&mut app, &f, &i), "nothing to swipe");

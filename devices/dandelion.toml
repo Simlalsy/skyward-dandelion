@@ -62,6 +62,9 @@ libraries = ["/mnt/system/system/lib/libsysutils.so", "/mnt/system/system/lib/li
 [logs]
 partition = "cache"
 folder = "/cache/recovery"
+# The run before this one is `last_log`, the one before that `last_log.1`:
+# two boots of history at most, a few megabytes on the cache partition.
+previous = 2
 
 # The directory the hardware services of the older kind register with. The
 # phone's own init starts it as part of the system it boots; nothing starts it

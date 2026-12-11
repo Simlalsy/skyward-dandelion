@@ -225,11 +225,16 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     };
     let mut rows = Vec::new();
     let mut opens = Vec::new();
+    // A phone without slots has no snapshot to merge and no second system to
+    // fall back to: those rows are not drawn at all.
+    let has_slots = i.slot.is_some();
     if let Some((title, note)) = &low {
         rows.push(Row::new(title).icon(RED, Icon::Battery).subtitle(note).trail(Trail::None));
         opens.push(None);
     }
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
+    if has_slots
+        && let Some(note) = fmt::snapshot_note(l, &i.snapshot)
+    {
         rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::Arrow));
         opens.push(Some(Action::Open(Screen::Update)));
     }
@@ -237,7 +242,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         rows.push(Row::new(title).icon(ORANGE, Icon::Power).subtitle(note).trail(Trail::Arrow));
         opens.push(Some(Action::Open(Screen::Slot)));
     }
-    if cx.state.system_notice.is_some() {
+    if has_slots && cx.state.system_notice.is_some() {
         let why = l.pick(texts::home::TAP_TO_SEE_WHY);
         rows.push(Row::new(l.pick(texts::systems::SECOND_FAILED)).icon(RED, Icon::Systems).subtitle(why).trail(Trail::Arrow));
         opens.push(Some(Action::Open(Screen::Systems)));
@@ -802,7 +807,11 @@ pub fn install(cx: &Ctx) -> Frame {
         widgets::section(&mut c, t, f, y, ways)
     };
     let mut rows = Vec::new();
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
+    // What a snapshot still has to merge is only there on a phone with
+    // slots; without them there is nothing to say about it.
+    if i.slot.is_some()
+        && let Some(note) = fmt::snapshot_note(l, &i.snapshot)
+    {
         rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::None));
     }
     // Internal storage opens with the data partition, which the decrypt
@@ -1489,7 +1498,13 @@ pub fn search(cx: &Ctx) -> Frame {
     if s.search.trim().is_empty() {
         widgets::footnote(&mut c, t, f, top, l.pick(texts::search::HOW));
     } else {
-        let found = search::find_on(&s.search, l, |screen| s.offers(screen));
+        // A page the phone cannot put to use is not offered here either: a
+        // phone without slots has no update to take through them and no
+        // slot to start from.
+        let has_slots = cx.info.slot.is_some();
+        let found = search::find_on(&s.search, l, |screen| {
+            s.offers(screen) && (has_slots || !matches!(screen, Screen::Update | Screen::Slot | Screen::Systems))
+        });
         if found.is_empty() {
             let none = texts::search::none(l, s.search.trim());
             widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
@@ -1896,22 +1911,28 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
-    let tools = widgets::list(&mut c, t, f, top, &[
+    let mut rows = vec![
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
-        Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
-    ]);
-    let out = hits(&tools.rows, &[
+    ];
+    let mut opens = vec![
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
-        Action::Open(Screen::Update),
-    ]);
+    ];
+    // A phone without slots cannot take an update through them: the row
+    // would only ever say there is none, so it is not offered at all.
+    if cx.info.slot.is_some() {
+        rows.push(Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))));
+        opens.push(Action::Open(Screen::Update));
+    }
+    let tools = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&tools.rows, &opens);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
 

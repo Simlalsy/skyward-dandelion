@@ -1559,3 +1559,29 @@ kernel and its continuation carries an empty text, which is dropped rather than
 mangled into a line of its own; no MTK line on this phone comes close. The ring
 keeps only its last part, so a boot that logs very early and then runs long can
 lose its first driver lines before the recovery starts reading.
+
+## 44. What a phone without slots is not offered
+
+The recovery is one program for several phones, and some of what it can do only
+means something on a phone with A/B slots: an update that merges into the other
+slot, the snapshot left behind while it does, a second system installed beside
+the first, a slot to start from next time. On this phone (`ab = false` in its
+configuration, and its own properties report no slot) they are not drawn at all
+rather than drawn and left empty:
+
+- **Advanced** loses its System update row, which here could only ever have
+  said there was nothing. What is left is the file manager, the terminal, the
+  SELinux labels, the filesystems and the log export.
+- **The home card** loses the update-notice and second-system rows, and the
+  install page loses its update notice. The slot line above the reboot page's
+  list was already drawn only where the phone reports a slot.
+- **The search index** goes with them: typing the word for update, or for dual
+  boot, finds no page the phone cannot open.
+
+The test is the phone's own report of itself — `DeviceInfo.slot`, which a
+phone without slots leaves empty — so a phone with slots keeps every one of
+those rows, and a phone without them is spared the ones that would do nothing.
+
+**On r26 (2026-12-11):** the Advanced page drew 文件管理, 终端, 修复 SELinux
+上下文, 文件系统 and 导出日志, and no System update row; the home page and the
+install page were unchanged, having had none of the rows to lose.

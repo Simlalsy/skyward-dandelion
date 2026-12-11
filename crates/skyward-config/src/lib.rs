@@ -307,6 +307,17 @@ pub struct Logs {
     /// The folder the log is kept in: `log` holds this run's entries and
     /// `last_log` the run before, as Android's own recovery names them.
     pub folder: String,
+    /// How many runs before this one are kept beside it: 1 keeps `last_log`,
+    /// 2 keeps `last_log` and `last_log.1`, and so on. The one older than the
+    /// oldest kept is deleted, so that a folder nothing prunes stays small.
+    #[serde(default = "one_run_before")]
+    pub previous: usize,
+}
+
+/// The number of earlier runs kept when the device configuration does not
+/// say: the one before this, which is what Android's own recovery keeps.
+fn one_run_before() -> usize {
+    1
 }
 
 /// Libraries of the phone's own partitions to put beside the recovery's
@@ -682,6 +693,11 @@ impl DeviceConfig {
                 "[logs] folder: {} is not an absolute path to a folder",
                 logs.folder
             );
+            ensure!(
+                (1..=9).contains(&logs.previous),
+                "[logs] previous: {} is not a number of runs from 1 to 9",
+                logs.previous
+            );
         }
         if let Some(libraries) = &cfg.libraries {
             for library in &libraries.paths {
@@ -865,6 +881,7 @@ mod tests {
         let logs = cfg.logs.expect("the Redmi 9A's recovery keeps a log across reboots");
         assert_eq!(logs.partition, "cache", "writable before anything is decrypted");
         assert_eq!(logs.folder, "/cache/recovery", "where Android's own recovery keeps its log too");
+        assert_eq!(logs.previous, 2, "the run before and the one before that");
         let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         assert_eq!(nezha.logs, None, "a phone not given a log keeps none");
     }
@@ -877,6 +894,18 @@ mod tests {
             ))
         };
         assert!(with("cache", "/cache/recovery").is_ok());
+        // A phone that does not say keeps the run before it and no more.
+        let kept = DeviceConfig::parse("[device]\ncodename = \"x\"\n[logs]\npartition = \"cache\"\nfolder = \"/cache/recovery\"\n").unwrap();
+        assert_eq!(kept.logs.unwrap().previous, 1);
+        let previous = |runs: usize| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[logs]\npartition = \"cache\"\nfolder = \"/cache/recovery\"\nprevious = {runs}\n"
+            ))
+        };
+        assert!(previous(2).is_ok());
+        for bad in [0usize, 10] {
+            assert!(previous(bad).is_err(), "{bad} runs is out of the range a folder is kept for");
+        }
         for bad in ["", "cache/recovery", ".", ".."] {
             assert!(with(bad, "/cache/recovery").is_err(), "{bad} is not a partition's name");
         }

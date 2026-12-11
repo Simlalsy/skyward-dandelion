@@ -27,9 +27,7 @@ const HEADER: usize = 28;
 
 /// The name this run's entries are kept under, and the name the run before
 /// keeps, as Android's own recovery names them.
-#[cfg(target_os = "android")]
 pub const LOG: &str = "log";
-#[cfg(target_os = "android")]
 pub const LAST_LOG: &str = "last_log";
 
 /// The most bytes one file is let grow to before it turns over: the cache
@@ -135,13 +133,16 @@ fn row(seconds: u64, nanoseconds: u32, pid: i32, tid: i64, letter: char, tag: &s
 }
 
 /// A record of the kernel's own log, as `/dev/kmsg` hands it a reader: the
-/// priority as the kernel numbers it, the microseconds since the phone
-/// started, and the text after the semicolon that ends the header.
+/// priority as the kernel numbers it, the record's own number, the
+/// microseconds since the phone started, and the text after the semicolon
+/// that ends the header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kernel {
     /// The kernel's own level, `KERN_*`: 0 is an emergency and 7 a debug
     /// line.
     pub level: u8,
+    /// The record's number, which every piece of one record shares.
+    pub seq: u64,
     pub microseconds: u64,
     pub text: String,
 }
@@ -152,15 +153,40 @@ pub fn kernel_record(line: &str) -> Option<Kernel> {
     let (head, text) = line.split_once(';')?;
     let mut fields = head.split(',');
     let priority: u32 = fields.next()?.trim().parse().ok()?;
-    let _seq = fields.next()?;
+    let seq: u64 = fields.next()?.trim().parse().ok()?;
     let microseconds: u64 = fields.next()?.trim().parse().ok()?;
     let _flags = fields.next()?;
-    // A continuation of a record too long for one read repeats the header
-    // with an empty text; it is the same line, so it is not one of its own.
-    if text.is_empty() {
-        return None;
+    Some(Kernel { level: (priority & 7) as u8, seq, microseconds, text: text.trim_start().to_string() })
+}
+
+/// The pieces of the kernel's records put back together. A record longer
+/// than the reader's buffer comes as more than one line, and every line of
+/// it carries the record's number: a line with the number of the one before
+/// is part of that record, and a line with a new number means the record
+/// before it is whole.
+#[derive(Default)]
+struct Records {
+    held: Option<Kernel>,
+}
+
+impl Records {
+    /// The completed record, when `next` begins a new one: what was held is
+    /// returned and `next` takes its place, or the text of `next` is added
+    /// to what is held when it is another piece of the same record.
+    fn push(&mut self, next: Kernel) -> Option<Kernel> {
+        match &mut self.held {
+            Some(held) if held.seq == next.seq => {
+                held.text.push_str(&next.text);
+                None
+            }
+            _ => self.held.replace(next),
+        }
     }
-    Some(Kernel { level: (priority & 7) as u8, microseconds, text: text.trim_start().to_string() })
+
+    /// The record still held: it is whole when nothing follows it.
+    fn flush(&mut self) -> Option<Kernel> {
+        self.held.take()
+    }
 }
 
 /// The kernel's levels put in the letters logcat uses: its emergencies,
@@ -188,6 +214,33 @@ pub fn kernel_line(record: &Kernel, boot: u64) -> String {
     row(seconds, nanoseconds, 0, 0, kernel_letter(record.level), "kernel", &text)
 }
 
+/// Turn the files over: this run's `log` becomes `last_log`, the runs before
+/// it move down one name each — `last_log.1`, `last_log.2` — and the oldest
+/// is deleted, so that a folder nothing prunes holds `previous` runs besides
+/// this one.
+pub fn turn_over(folder: &std::path::Path, previous: usize) -> anyhow::Result<std::path::PathBuf> {
+    use anyhow::Context;
+
+    let named = |runs: usize| {
+        if runs == 0 {
+            folder.join(LAST_LOG)
+        } else {
+            folder.join(format!("{LAST_LOG}.{runs}"))
+        }
+    };
+    let _ = std::fs::remove_file(named(previous.saturating_sub(1)));
+    for runs in (1..previous).rev() {
+        if named(runs - 1).exists() {
+            let _ = std::fs::rename(named(runs - 1), named(runs));
+        }
+    }
+    let log = folder.join(LOG);
+    if log.exists() {
+        std::fs::rename(&log, named(0)).with_context(|| format!("turn over {}", log.display()))?;
+    }
+    Ok(log)
+}
+
 /// Where this run's entries are kept, once the partition they are on is
 /// mounted and the file a run before kept has been turned over.
 #[cfg(target_os = "android")]
@@ -206,10 +259,7 @@ pub fn keep(logs: &skyward_config::Logs) -> anyhow::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&folder).with_context(|| format!("make {}", folder.display()))?;
     // What the run before left is turned over rather than appended to, so
     // that one boot's log is read as one boot's.
-    let log = folder.join(LOG);
-    if log.exists() {
-        std::fs::rename(&log, folder.join(LAST_LOG)).with_context(|| format!("turn over {}", log.display()))?;
-    }
+    let log = turn_over(&folder, logs.previous)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -332,18 +382,24 @@ fn kernel_start(kept: &Kept, boot: u64) -> anyhow::Result<std::fs::File> {
     }
     let mut ring = unsafe { std::fs::File::from_raw_fd(fd) };
     let mut buffer = vec![0u8; 8192];
+    let mut records = Records::default();
 
     // What the ring holds from before this reader was here.
     let mut start: Vec<String> = Vec::new();
     let mut held = 0usize;
+    let hold = |start: &mut Vec<String>, held: &mut usize, record: Kernel| {
+        let line = kernel_line(&record, boot);
+        *held += line.len() + 1;
+        start.push(line);
+    };
     loop {
         match std::io::Read::read(&mut ring, &mut buffer) {
             Ok(n) if n > 0 => {
                 for line in String::from_utf8_lossy(&buffer[..n]).lines() {
                     let Some(record) = kernel_record(line) else { continue };
-                    let line = kernel_line(&record, boot);
-                    held += line.len() + 1;
-                    start.push(line);
+                    if let Some(done) = records.push(record) {
+                        hold(&mut start, &mut held, done);
+                    }
                 }
                 // The ring is a ring: what is over the file's share of it
                 // goes from the front, the newest being what a reader wants.
@@ -355,6 +411,10 @@ fn kernel_start(kept: &Kept, boot: u64) -> anyhow::Result<std::fs::File> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
             Err(e) => return Err(e).context("read the kernel's log"),
         }
+    }
+    // Nothing follows what is still held, so it is whole.
+    if let Some(record) = records.flush() {
+        hold(&mut start, &mut held, record);
     }
     for line in &start {
         kept.put(line)?;
@@ -375,14 +435,16 @@ fn kernel_follow(ring: &mut std::fs::File, kept: &Kept, boot: u64) -> anyhow::Re
     use anyhow::Context;
 
     let mut buffer = vec![0u8; 8192];
+    let mut records = Records::default();
     loop {
         let n = std::io::Read::read(ring, &mut buffer).context("read the kernel's log")?;
         if n == 0 {
             return Ok(()); // the ring is gone
         }
         for line in String::from_utf8_lossy(&buffer[..n]).lines() {
-            if let Some(record) = kernel_record(line) {
-                kept.put(&kernel_line(&record, boot))?;
+            let Some(record) = kernel_record(line) else { continue };
+            if let Some(done) = records.push(record) {
+                kept.put(&kernel_line(&done, boot))?;
             }
         }
     }
@@ -515,16 +577,28 @@ mod tests {
     }
 
     #[test]
-    fn a_kernel_record_is_read_for_its_level_and_its_age() {
+    fn a_kernel_record_is_read_for_its_level_its_number_and_its_age() {
         // As /dev/kmsg hands one: the priority, the record's number, the
         // microseconds since the phone started, the flags and the text.
         let record = kernel_record("6,1234,4567890,-;[mtk] charger ready").unwrap();
-        assert_eq!((record.level, record.microseconds), (6, 4_567_890));
+        assert_eq!((record.level, record.seq, record.microseconds), (6, 1234, 4_567_890));
         assert_eq!(record.text, "[mtk] charger ready");
         assert_eq!(kernel_record("no header here"), None);
-        // A record too long for one read continues with an empty text, which
-        // is not a line of its own.
-        assert_eq!(kernel_record("6,1235,4567891,c;"), None);
+    }
+
+    #[test]
+    fn a_record_too_long_for_one_read_is_put_back_together() {
+        // The pieces of one record carry the same number; the record is
+        // whole when a line with a new number starts.
+        let mut records = Records::default();
+        assert_eq!(records.push(kernel_record("4,7,1000,-;first part ").unwrap()), None);
+        assert_eq!(records.push(kernel_record("4,7,1000,-;second part").unwrap()), None);
+        assert_eq!(records.flush().unwrap().text, "first part second part");
+        // A record that follows returns the one before it.
+        assert_eq!(records.push(kernel_record("4,8,2000,-;one").unwrap()), None);
+        let done = records.push(kernel_record("4,9,3000,-;two").unwrap()).unwrap();
+        assert_eq!((done.seq, done.text.as_str()), (8, "one"));
+        assert_eq!(records.flush().unwrap().text, "two");
     }
 
     #[test]
@@ -543,5 +617,35 @@ mod tests {
         assert_eq!(kernel_letter(4), 'W', "a warning");
         assert_eq!(kernel_letter(6), 'I', "a notice");
         assert_eq!(kernel_letter(7), 'D', "a debug line");
+    }
+
+    #[test]
+    fn the_run_before_is_kept_and_the_one_before_that_when_asked() {
+        let folder = std::env::temp_dir().join(format!("skyward-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+
+        // First run: there is nothing to turn over.
+        turn_over(&folder, 2).unwrap();
+        std::fs::write(folder.join("log"), "first").unwrap();
+
+        // Second run: the first becomes last_log.
+        turn_over(&folder, 2).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("last_log")).unwrap(), "first");
+        std::fs::write(folder.join("log"), "second").unwrap();
+
+        // Third run: the first moves down to last_log.1.
+        turn_over(&folder, 2).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("last_log")).unwrap(), "second");
+        assert_eq!(std::fs::read_to_string(folder.join("last_log.1")).unwrap(), "first");
+        std::fs::write(folder.join("log"), "third").unwrap();
+
+        // Fourth: the oldest goes rather than being kept for ever.
+        turn_over(&folder, 2).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("last_log")).unwrap(), "third");
+        assert_eq!(std::fs::read_to_string(folder.join("last_log.1")).unwrap(), "second");
+        assert!(!folder.join("last_log.2").exists(), "two runs are kept, and no more");
+
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
