@@ -2877,9 +2877,12 @@ impl Pages<'_> {
     /// Whether the recovery works from the table it carries rather than the
     /// phone's own. Nothing that erases may run from a table that is not the
     /// phone's: it is not what the phone says about itself, and a line read
-    /// from a configuration is no promise of which partition is which.
+    /// from a configuration is no promise of which partition is which. The
+    /// table is read again here, since whether the phone's own is in reach
+    /// changes as the recovery mounts what the phone keeps: a boot that has
+    /// read no table yet answers nothing rather than the wrong thing.
     fn own_table(&mut self, now: u64) -> bool {
-        if !skyward_block::fstab::on_fallback() {
+        if skyward_block::fstab::on_its_own() {
             return false;
         }
         let lang = self.app.state.lang;

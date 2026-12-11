@@ -66,13 +66,32 @@ pub fn fall_back(text: &str) {
 }
 
 /// Whether the table the recovery works from is its own, the phone's own
-/// being out of reach.
+/// being out of reach: the answer the last read gave.
 pub fn on_fallback() -> bool {
     OWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether the table the recovery would work from right now is the phone's
+/// own. Whether the phone's is in reach changes as the recovery mounts what
+/// the phone keeps — a table is a file of the vendor partition — so the
+/// answer is read afresh here rather than taken from an earlier read, and a
+/// boot that has read no table at all still answers truly.
+pub fn on_its_own() -> bool {
+    let Ok(entries) = table() else { return false };
+    !entries.is_empty() && !on_fallback()
+}
+
 /// Every entry of the phone's own table, read from wherever the table is.
-fn table() -> Result<Vec<Entry>> {    let mut out = Vec::new();
+fn table() -> Result<Vec<Entry>> {
+    let (out, fell_back) = read_table()?;
+    OWN.store(fell_back, std::sync::atomic::Ordering::Relaxed);
+    Ok(out)
+}
+
+/// The table this recovery works from, and whether reading it fell back on
+/// the one the recovery carries because the phone's own was nowhere.
+fn read_table() -> Result<(Vec<Entry>, bool)> {
+    let mut out = Vec::new();
     // The table is named for the chipset: fstab.qcom on Qualcomm,
     // fstab.mt6762 and its kin on MediaTek. Read every one the phone
     // carries rather than only a Qualcomm's, so a MediaTek phone's data
@@ -94,11 +113,13 @@ fn table() -> Result<Vec<Entry>> {    let mut out = Vec::new();
             out.extend(entries(&text));
         }
     }
-    if out.is_empty() && let Some(fallback) = FALLBACK.get() {
-        OWN.store(true, std::sync::atomic::Ordering::Relaxed);
+    if out.is_empty()
+        && let Some(fallback) = FALLBACK.get()
+    {
         out.extend(fallback.iter().cloned());
+        return Ok((out, true));
     }
-    Ok(out)
+    Ok((out, false))
 }
 
 /// What the phone's own table says about `mount_point`.
@@ -210,5 +231,18 @@ mod tests {
         assert_eq!(data.len(), 2, "the phone's own table is nowhere on this host");
         assert_eq!(data[0].device, "/dev/block/bootdevice/by-name/userdata");
         assert_eq!(data[0].filesystem, "f2fs");
+    }
+
+    #[test]
+    fn whether_the_table_is_the_phones_own_is_answered_by_a_read_of_its_own() {
+        fall_back(TABLE);
+        // This computer keeps no /vendor, as a phone whose super holds
+        // nothing keeps none: the recovery's own table is what is read, and
+        // nothing that erases may run from it. The question is answered by a
+        // read here rather than by an earlier one, since a boot can reach it
+        // with no table read behind it.
+        assert!(!on_its_own(), "the table the recovery carries is not the phone's");
+        assert!(on_fallback(), "and the read says which table it was");
+        assert!(!on_its_own(), "asking again answers the same");
     }
 }
