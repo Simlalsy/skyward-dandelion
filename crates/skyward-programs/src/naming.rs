@@ -149,6 +149,7 @@ mod tests {
             path: path.to_string(),
             args: words(args),
             libraries: words(libraries),
+            also_at: Vec::new(),
             oneshot: true,
             ready_property: None,
             ready_service: None,
