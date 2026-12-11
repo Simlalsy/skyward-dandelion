@@ -2734,6 +2734,7 @@ dependencies = [
 name = "skyward-super"
 version = "0.5.2"
 dependencies = [
+ "anyhow",
  "sha2 0.10.9",
 ]
 

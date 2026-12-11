@@ -8,4 +8,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
 sha2 = "0.10.9"

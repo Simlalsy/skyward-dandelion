@@ -332,6 +332,11 @@ impl App {
                 self.state.super_outcome = None;
                 vec![Effect::ReadSuper]
             }
+            // A size is digits, so the keyboard opens on them.
+            Screen::SuperSize => {
+                self.state.layer = Layer::Digits;
+                Vec::new()
+            }
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],

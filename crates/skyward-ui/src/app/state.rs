@@ -159,13 +159,18 @@ pub struct State {
     pub filesystems: Option<Result<Vec<FsRow>, String>>,
     /// Super against its own metadata, as the runtime last read it; none
     /// until the page has.
-    pub super_facts: Option<Result<SuperFacts, String>>,
+    pub super_facts: Option<Result<SuperFacts, Why>>,
     /// What the super page is to do with what it read.
     pub super_choice: SuperChoice,
+    /// The size super is to be made, in MiB: where its slider stands. It
+    /// is brought into the range the phone offers as the page is read.
+    pub super_mib: u32,
+    /// The size typed on the page's keyboard, to become [`State::super_mib`].
+    pub super_text: String,
     /// The step the super page's work is at, while it runs.
-    pub super_progress: Option<String>,
+    pub super_progress: Option<Step>,
     /// How that work last ended: the size super has now, or why not.
-    pub super_outcome: Option<Result<String, String>>,
+    pub super_outcome: Option<Result<Done, Why>>,
     /// Which of them the page for one shows, and what it is to do to it:
     /// a repair, which leaves what it holds as it is, until another is
     /// chosen.
@@ -275,6 +280,8 @@ impl Default for State {
             filesystems: None,
             super_facts: None,
             super_choice: SuperChoice::Record,
+            super_mib: 0,
+            super_text: String::new(),
             super_progress: None,
             super_outcome: None,
             fs_chosen: 0,

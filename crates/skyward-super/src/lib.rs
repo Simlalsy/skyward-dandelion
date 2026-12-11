@@ -234,6 +234,67 @@ impl Plan {
     pub fn vbmeta_sectors(&self) -> u64 {
         self.vbmeta_last - self.vbmeta_first + 1
     }
+
+    /// Whether the table holds exactly the ranges this plan names — the
+    /// check that a kept table and the table on the phone are the same
+    /// layout, at two sizes.
+    pub fn matches(&self, table: &Table) -> bool {
+        let (Some(super_entry), Some(vbmeta), Some(cache), Some(userdata)) = (
+            table.find("super"),
+            table.find("vbmeta"),
+            table.find("cache"),
+            table.find("userdata"),
+        ) else {
+            return false;
+        };
+        (super_entry.first, super_entry.last) == (self.super_first, self.super_last)
+            && (vbmeta.first, vbmeta.last) == (self.vbmeta_first, self.vbmeta_last)
+            && (cache.first, cache.last) == (self.cache_first, self.cache_last)
+            && (userdata.first, userdata.last) == (self.userdata_first, self.userdata_last)
+    }
+}
+
+/// Why a size cannot be made: the page says each of these in whatever
+/// language it speaks, so they are named here rather than written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// Not a whole number of megabytes.
+    NotWholeMegabytes(u64),
+    /// Less room than the metadata already records for the logical
+    /// partitions.
+    BelowRecorded { asked: u64, recorded: u64 },
+    /// One of the partitions this moves is not in the table.
+    MissingPartition(&'static str),
+    /// The five are not laid back to back, so moving them would leave a
+    /// gap or take somebody else's room.
+    NotBackToBack,
+    /// No room between cache and otp for userdata to have any at all.
+    NoRoom,
+    /// Room for userdata, but less than this recovery goes below.
+    UserdataTooSmall { left: u64, least: u64 },
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::NotWholeMegabytes(target) => write!(f, "the size asked for ({target} bytes) is not a whole number of megabytes"),
+            Refused::BelowRecorded { asked, recorded } => write!(
+                f,
+                "{} is less room than super already records ({}), and its logical partitions would not fit",
+                megabyte(*asked),
+                megabyte(*recorded)
+            ),
+            Refused::MissingPartition(name) => write!(f, "the table has no partition called {name}"),
+            Refused::NotBackToBack => write!(f, "super, vbmeta, cache, userdata and otp are not laid back to back"),
+            Refused::NoRoom => write!(f, "there would be no room left between cache and otp"),
+            Refused::UserdataTooSmall { left, least } => write!(
+                f,
+                "{} would be left for userdata, under the {} this recovery will not go below",
+                megabyte(*left),
+                megabyte(*least)
+            ),
+        }
+    }
 }
 
 /// The plan that makes `super` `target` bytes long, given what the phone
@@ -244,27 +305,23 @@ impl Plan {
 /// not smaller than what `super`'s metadata already records as its own
 /// (`floor`, the room the logical partitions were made for), and `userdata`
 /// must keep at least [`LEAST_USERDATA`].
-pub fn plan(table: &Table, target: u64, floor: u64) -> Result<Plan, String> {
+pub fn plan(table: &Table, target: u64, floor: u64) -> Result<Plan, Refused> {
     if !target.is_multiple_of(SECTOR) || !target.is_multiple_of(1024 * 1024) {
-        return Err("the size asked for is not a whole number of megabytes".into());
+        return Err(Refused::NotWholeMegabytes(target));
     }
     if target < floor {
-        return Err(format!(
-            "{} is less room than super already records ({}), and its logical partitions would not fit",
-            megabyte(target),
-            megabyte(floor)
-        ));
+        return Err(Refused::BelowRecorded { asked: target, recorded: floor });
     }
     let mut found = Vec::new();
     for name in NAMES {
         match table.find(name) {
             Some(entry) => found.push(entry),
-            None => return Err(format!("the table has no partition called {name}")),
+            None => return Err(Refused::MissingPartition(name)),
         }
     }
     let [super_entry, vbmeta, cache, userdata, otp] = <[Entry; 5]>::try_from(found).expect("five names asked for");
     if vbmeta.first != super_entry.last + 1 || cache.first != vbmeta.last + 1 || userdata.first != cache.last + 1 || otp.first != userdata.last + 1 {
-        return Err("super, vbmeta, cache, userdata and otp are not laid back to back".into());
+        return Err(Refused::NotBackToBack);
     }
     let sectors = target / SECTOR;
     let super_last = super_entry.first + sectors - 1;
@@ -275,15 +332,11 @@ pub fn plan(table: &Table, target: u64, floor: u64) -> Result<Plan, String> {
     let userdata_first = cache_last + 1;
     let userdata_last = otp.first - 1;
     if userdata_first > userdata_last {
-        return Err("there would be no room left between cache and otp".into());
+        return Err(Refused::NoRoom);
     }
     let left = (userdata_last - userdata_first + 1) * SECTOR;
     if left < LEAST_USERDATA {
-        return Err(format!(
-            "{} would be left for userdata, under the {} this recovery will not go below",
-            megabyte(left),
-            megabyte(LEAST_USERDATA)
-        ));
+        return Err(Refused::UserdataTooSmall { left, least: LEAST_USERDATA });
     }
     Ok(Plan {
         super_first: super_entry.first,
@@ -306,6 +359,103 @@ pub fn megabyte(bytes: u64) -> String {
         format!("{} GiB", mib / 1024)
     } else {
         format!("{mib} MiB")
+    }
+}
+
+/// What a resize keeps of the table it replaces, so that it can be put
+/// back: the four pieces of the table, the size super's metadata recorded
+/// then, and vbmeta's bytes, which have to travel back with it.
+///
+/// The pieces are what the table holds, not a description of it: putting it
+/// back is writing these bytes where they came from. The whole block is
+/// checksummed, so a half-written or foreign block is refused rather than
+/// written.
+#[derive(Debug, Clone)]
+pub struct Kept {
+    pub table: Table,
+    pub recorded: u64,
+    pub vbmeta: Vec<u8>,
+}
+
+const KEPT_MAGIC: &[u8; 8] = b"SKYWRDTB";
+const KEPT_VERSION: u32 = 1;
+const KEPT_HEAD: usize = 48;
+
+/// Whether these bytes are the beginning of a kept table.
+pub fn kept_starts(bytes: &[u8]) -> bool {
+    bytes.len() >= KEPT_MAGIC.len() && &bytes[..KEPT_MAGIC.len()] == KEPT_MAGIC
+}
+
+pub fn kept_length(bytes: &[u8]) -> Result<usize, String> {
+    if bytes.len() < KEPT_HEAD + 4 {
+        return Err("the kept table is shorter than its own header".into());
+    }
+    let mut at = KEPT_HEAD;
+    for piece in 0..5 {
+        at += be_u32(bytes, 24 + piece * 4) as usize;
+    }
+    Ok(at + 4)
+}
+
+impl Kept {
+    /// The block to write where the resize does not erase.
+    pub fn bytes(&self) -> Vec<u8> {
+        let sealed = self.table.sealed();
+        let pieces: [&[u8]; 5] = [&sealed.primary, &sealed.entries, &sealed.backup, &sealed.backup_entries, &self.vbmeta];
+        let mut out = Vec::with_capacity(KEPT_HEAD + 4 + pieces.iter().map(|piece| piece.len()).sum::<usize>());
+        out.extend_from_slice(KEPT_MAGIC);
+        out.extend_from_slice(&KEPT_VERSION.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&self.recorded.to_le_bytes());
+        for piece in pieces {
+            out.extend_from_slice(&u32::try_from(piece.len()).expect("a piece shorter than 4 GiB").to_le_bytes());
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        for piece in pieces {
+            out.extend_from_slice(piece);
+        }
+        let sum = crc32(&out);
+        out.extend_from_slice(&sum.to_le_bytes());
+        out
+    }
+
+    /// The block as it was written, refused unless every byte checks out.
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let len = kept_length(bytes)?;
+        if len > bytes.len() {
+            return Err(format!("the kept table says it is {len} bytes and {} were read", bytes.len()));
+        }
+        let bytes = &bytes[..len];
+        if &bytes[..8] != KEPT_MAGIC {
+            return Err("what is kept does not begin with a kept table".into());
+        }
+        let version = be_u32(bytes, 8);
+        if version != KEPT_VERSION {
+            return Err(format!("the kept table is of version {version}"));
+        }
+        let body = len - 4;
+        if crc32(&bytes[..body]) != be_u32(bytes, body) {
+            return Err("the kept table does not match its checksum".into());
+        }
+        let mut pieces = Vec::new();
+        let mut at = KEPT_HEAD;
+        for piece in 0..5 {
+            let size = be_u32(bytes, 24 + piece * 4) as usize;
+            if at + size > body {
+                return Err("the kept table says more than it holds".into());
+            }
+            pieces.push(bytes[at..at + size].to_vec());
+            at += size;
+        }
+        if at != body {
+            return Err("the kept table holds more than it says".into());
+        }
+        let table = Table::parse(&pieces[0], &pieces[1], &pieces[2], &pieces[3])?;
+        let sealed = table.sealed();
+        if sealed.primary != pieces[0] || sealed.entries != pieces[1] || sealed.backup != pieces[2] || sealed.backup_entries != pieces[3] {
+            return Err("the kept table's checksums do not fit what it holds".into());
+        }
+        Ok(Kept { table, recorded: be_u64(bytes, 16), vbmeta: pieces[4].clone() })
     }
 }
 
@@ -497,15 +647,127 @@ pub struct Facts {
     pub recorded: u64,
     /// How many metadata copies read back.
     pub copies: usize,
+    /// The room userdata has: what a resize takes its extra from.
+    pub userdata: u64,
+    /// Whether the table a resize replaced is on the phone to go back to.
+    pub kept: bool,
 }
 
 pub fn bytes_of_mib(mib: u32) -> u64 {
     mib as u64 * 1024 * 1024
 }
 
+/// A step of the work on super, named rather than written so the page can
+/// say it in whichever language it speaks. [`Display`](std::fmt::Display)
+/// writes it in English, for the phone's own log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Reading the table the phone holds, before anything is changed.
+    Starting,
+    /// Writing `bytes` into `copies` metadata copies.
+    Metadata { bytes: u64, copies: usize },
+    /// Making super `bytes` long.
+    Making { bytes: u64 },
+    /// Keeping the table that is about to be replaced.
+    Keeping,
+    /// Moving vbmeta to where the new table puts it.
+    MovingVbmeta,
+    /// Moving vbmeta back to where it was.
+    VbmetaBack,
+    /// Erasing the first megabyte of cache and userdata.
+    Erasing,
+    /// Writing the partition table.
+    Table,
+    /// Reading the table that was kept before the last resize.
+    Reading,
+    /// Putting back the size super's metadata recorded then.
+    Recorded { bytes: u64 },
+}
+
+/// How the work ended, named for the same reason as [`Step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Done {
+    /// The metadata now records `bytes`, written into `copies` copies.
+    Recorded { bytes: u64, copies: usize },
+    /// super is `super_bytes` long, and `userdata_bytes` are left for data.
+    Resized { super_bytes: u64, userdata_bytes: u64 },
+    /// The table is back to `super_bytes`, `userdata_bytes` for data.
+    Restored { super_bytes: u64, userdata_bytes: u64 },
+    /// Nothing was written: super is that size already.
+    Unchanged { super_bytes: u64 },
+}
+
+/// Why the work stopped, named for the same reason as [`Step`]. Anything
+/// the operating system said is kept as it said it: it is the one thing
+/// this code cannot put into the reader's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// A size that cannot be made, refused by [`plan`].
+    Refused(Refused),
+    /// Nothing was kept on the phone to put back.
+    NoKept,
+    /// What is kept is not a table this recovery wrote.
+    KeptBroken(String),
+    /// The phone's table is not the one the kept table was resized into,
+    /// so putting it back would be a guess.
+    OtherTable,
+    /// super's metadata records more room than the partition has.
+    RecordedMoreThanReal,
+    /// The table does not read back as it was written.
+    TableNotBack,
+    /// The metadata does not read back as it was written.
+    MetadataNotBack,
+    /// Whatever went wrong, as the system put it.
+    Detail(String),
+}
+
+impl From<Refused> for Why {
+    fn from(refused: Refused) -> Self {
+        Why::Refused(refused)
+    }
+}
+
+impl From<anyhow::Error> for Why {
+    fn from(error: anyhow::Error) -> Self {
+        Why::Detail(format!("{error:#}"))
+    }
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Step::Starting => write!(f, "reading the partition table"),
+            Step::Metadata { bytes, copies } => write!(f, "writing {} into {copies} metadata copies", megabyte(*bytes)),
+            Step::Making { bytes } => write!(f, "making super {} long", megabyte(*bytes)),
+            Step::Keeping => write!(f, "keeping the table that is replaced"),
+            Step::MovingVbmeta => write!(f, "moving vbmeta"),
+            Step::VbmetaBack => write!(f, "moving vbmeta back"),
+            Step::Erasing => write!(f, "erasing the first megabyte of cache and userdata"),
+            Step::Table => write!(f, "writing the partition table"),
+            Step::Reading => write!(f, "reading the table kept before the last resize"),
+            Step::Recorded { bytes } => write!(f, "putting back the {} the metadata recorded then", megabyte(*bytes)),
+        }
+    }
+}
+
+impl std::fmt::Display for Done {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Done::Recorded { bytes, copies } => write!(f, "super records {} now, in {copies} copies", megabyte(*bytes)),
+            Done::Resized { super_bytes, userdata_bytes } => {
+                write!(f, "super is {} now; {} left for data; reboot to recovery to use it", megabyte(*super_bytes), megabyte(*userdata_bytes))
+            }
+            Done::Restored { super_bytes, userdata_bytes } => {
+                write!(f, "the table is back to {} of super; {} left for data", megabyte(*super_bytes), megabyte(*userdata_bytes))
+            }
+            Done::Unchanged { super_bytes } => write!(f, "super is {} already", megabyte(*super_bytes)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LEAST_USERDATA, Plan, SECTOR, Table, crc32, liblp_recorded, liblp_repointed, megabyte, plan};
+    use super::{Kept, LEAST_USERDATA, Plan, SECTOR, Table, crc32, liblp_recorded, liblp_repointed, megabyte, plan};
 
     fn put(entries: &mut [u8], index: usize, name: &str, first: u64, last: u64) {
         let base = index * 128;
@@ -588,13 +850,13 @@ mod tests {
     fn a_size_its_partitions_would_not_fit_in_is_refused() {
         let table = table(20 * 1024, 244_164_575);
         let err = plan(&table, 1024 * 1024 * 1024, 6 * 1024 * 1024 * 1024).unwrap_err();
-        assert!(err.contains("less room than super already records"), "{err}");
+        assert!(err.to_string().contains("less room than super already records"), "{err}");
         let err = plan(&table, 20 * 1024 * 1024 * 1024 + 1, 0).unwrap_err();
-        assert!(err.contains("whole number of megabytes"), "{err}");
+        assert!(err.to_string().contains("whole number of megabytes"), "{err}");
         let err = plan(&table, 110 * 1024 * 1024 * 1024, 0).unwrap_err();
-        assert!(err.contains("under the"), "userdata is kept above the least: {err}");
+        assert!(err.to_string().contains("under the"), "userdata is kept above the least: {err}");
         let err = plan(&table, 130 * 1024 * 1024 * 1024, 0).unwrap_err();
-        assert!(err.contains("no room left"), "nothing may be left for userdata at all: {err}");
+        assert!(err.to_string().contains("no room left"), "nothing may be left for userdata at all: {err}");
     }
 
     #[test]
@@ -615,7 +877,7 @@ mod tests {
         backup[32..40].copy_from_slice(&1u64.to_le_bytes());
         let table = Table::parse(&header, &entries, &backup, &entries).unwrap();
         let err = plan(&table, 1024 * 1024 * 1024, 0).unwrap_err();
-        assert!(err.contains("no partition called super"), "{err}");
+        assert!(err.to_string().contains("no partition called super"), "{err}");
     }
 
     #[test]
@@ -711,5 +973,40 @@ mod tests {
         let block = vec![0u8; 12288];
         assert!(liblp_recorded(&block).is_err());
         assert!(liblp_repointed(&block, 1).is_err());
+    }
+
+    #[test]
+    fn a_kept_table_reads_back_as_it_was_written() {
+        let table = table(20 * 1024, 244_164_575);
+        let kept = Kept { table: table.clone(), recorded: 6_476_005_376, vbmeta: vec![0xAB; 8 * 1024] };
+        let bytes = kept.bytes();
+        let back = Kept::parse(&bytes).expect("a kept table reads back");
+        assert_eq!(back.recorded, 6_476_005_376, "the size the metadata recorded then");
+        assert_eq!(back.vbmeta, kept.vbmeta, "vbmeta travels with it");
+        assert_eq!(back.table.entries(), table.entries(), "and the table is the one kept");
+
+        let mut changed = bytes.clone();
+        let at = bytes.len() / 2;
+        changed[at] ^= 0xFF;
+        assert!(Kept::parse(&changed).is_err(), "a changed byte is refused");
+        assert!(Kept::parse(&bytes[..bytes.len() - 1]).is_err(), "a half-written block is refused");
+        assert!(Kept::parse(&[]).is_err());
+    }
+
+    #[test]
+    fn a_table_reads_as_the_plan_that_made_it() {
+        let original = table(20 * 1024, 244_164_575);
+        let made = plan(&original, 24 * 1024 * 1024 * 1024, 0).unwrap();
+        assert!(!made.matches(&original), "the table has not moved yet");
+        let mut after = table(20 * 1024, 244_164_575);
+        after.set_range(0, made.super_first, made.super_last);
+        after.set_range(1, made.vbmeta_first, made.vbmeta_last);
+        after.set_range(2, made.cache_first, made.cache_last);
+        after.set_range(3, made.userdata_first, made.userdata_last);
+        assert!(made.matches(&after), "the moved table is the plan's");
+        // The same plan, read back from the kept table: putting it back is
+        // the plan that would have made the phone's table from it.
+        let back = plan(&original, after.find("super").unwrap().bytes(), 6 * 1024 * 1024 * 1024).unwrap();
+        assert!(back.matches(&after), "the phone's table is what resizing the kept one gave");
     }
 }

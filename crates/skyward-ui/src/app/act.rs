@@ -8,6 +8,10 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
+                // A size page starts from the size the slider stands at.
+                if s == Screen::SuperSize {
+                    self.state.super_text = self.state.super_mib_now().to_string();
+                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -591,6 +595,7 @@ impl App {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
             Screen::Rename => &mut self.state.new_name,
+            Screen::SuperSize => &mut self.state.super_text,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
@@ -698,6 +703,27 @@ impl App {
                             return fx;
                         }
                     }
+                }
+                // A size the phone cannot hold is turned down here, in the
+                // user's words; one it can becomes the slider's size.
+                Screen::SuperSize => {
+                    let typed = self.state.super_text.trim().to_string();
+                    let Some(mib) = typed.parse::<u32>().ok() else {
+                        self.say(l.pick(texts::toast::SUPER_SIZE), now);
+                        return Vec::new();
+                    };
+                    let (least, most) = match &self.state.super_facts {
+                        Some(Ok(facts)) => (facts.least_mib(), facts.most_mib()),
+                        _ => (1, u32::MAX),
+                    };
+                    if mib < least || mib > most {
+                        let said = texts::toast::super_size_range(l, least, most);
+                        self.say(&said, now);
+                        return Vec::new();
+                    }
+                    self.state.super_mib = mib;
+                    self.state.super_choice = SuperChoice::Resize;
+                    return self.back(now);
                 }
                 other => unreachable!("{other:?} shows no keyboard"),
             },

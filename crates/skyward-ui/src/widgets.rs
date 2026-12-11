@@ -1957,6 +1957,8 @@ pub enum Caption {
     Sun,
     /// A phone between the lines of its shaking.
     Vibrate,
+    /// A partition growing, and shrinking: two arrows out of a box.
+    Resize,
 }
 
 /// Card with a monochrome icon caption, a slider, and an optional row below.
@@ -1996,6 +1998,13 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
                     c.line(x + a, pair[0], x + b, pair[1], m.dp(1.8), t.pal.mono_icon);
                 }
             }
+        }
+        // A box with an arrow leaving it: the room taken, and given back.
+        Caption::Resize => {
+            c.stroke_round_rect(scx - m.dp(9.5), lcy - m.dp(6.4), m.dp(11.0), m.dp(12.8), m.dp(2.4), m.dp(1.8), t.pal.mono_icon);
+            c.line(scx + m.dp(2.0), lcy, scx + m.dp(9.0), lcy, m.dp(1.8), t.pal.mono_icon);
+            c.line(scx + m.dp(9.0), lcy, scx + m.dp(6.2), lcy - m.dp(2.8), m.dp(1.8), t.pal.mono_icon);
+            c.line(scx + m.dp(9.0), lcy, scx + m.dp(6.2), lcy + m.dp(2.8), m.dp(1.8), t.pal.mono_icon);
         }
     }
     // The caption is set like the account name, in the softer text colour.

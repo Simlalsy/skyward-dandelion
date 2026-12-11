@@ -2,6 +2,7 @@ use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, SuperChoice, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    done_text, step_text, why_text,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
@@ -99,6 +100,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Slot => slot(cx),
         Screen::Systems => systems(cx),
         Screen::Super => super_page(cx),
+        Screen::SuperSize => super_size(cx),
         Screen::Fastboot => fastboot(cx),
         Screen::Erase => erase(cx),
         Screen::CantStart => cant_start(cx),
@@ -137,7 +139,8 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Relabel => (confirm::FIX, true),
         Confirm::Super => match s.super_choice {
             SuperChoice::Record => (confirm::RECORD, false),
-            SuperChoice::Resize(_) => (confirm::RESIZE, true),
+            SuperChoice::Resize => (confirm::RESIZE, true),
+            SuperChoice::Restore => (confirm::RESTORE_TABLE, true),
         },
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
@@ -2005,23 +2008,28 @@ pub fn relabel(cx: &Ctx) -> Frame {
 }
 
 /// Super: the room the partition has, the room its own metadata records,
-/// and the two ways of putting them right — recording the real size, which
-/// loses nothing, or making super another size, which takes the room from
-/// cache and userdata and erases both.
+/// and the three ways of putting them right — recording the real size,
+/// which loses nothing; making super the size the slider stands at, which
+/// takes the room from cache and userdata; or putting back the table the
+/// last resize replaced, which takes nothing.
 pub fn super_page(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::page::SUPER_PARTITION);
-    if let Some(said) = &s.super_progress {
-        widgets::paragraph(&mut c, t, f, top, said);
+    if let Some(step) = s.super_progress {
+        widgets::paragraph(&mut c, t, f, top, &step_text(l, step));
         return Frame::new(t, c, out, title, top);
     }
     if let Some(outcome) = &s.super_outcome {
+        let said = match outcome {
+            Ok(done) => done_text(l, *done),
+            Err(why) => why_text(l, why),
+        };
         let y = match outcome {
-            Ok(said) => widgets::paragraph(&mut c, t, f, top, said),
-            Err(why) => widgets::footnote(&mut c, t, f, top, why),
+            Ok(_) => widgets::paragraph(&mut c, t, f, top, &said),
+            Err(_) => widgets::footnote(&mut c, t, f, top, &said),
         };
         let done = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
         out.extend(hits(&done.rows, &[Action::Back]));
@@ -2029,14 +2037,14 @@ pub fn super_page(cx: &Ctx) -> Frame {
     }
     let y = match &s.super_facts {
         None => widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
-        Some(Err(why)) => widgets::footnote(&mut c, t, f, top, why),
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, top, &why_text(l, why)),
         Some(Ok(facts)) => {
             let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::page::SUPER_PARTITION));
             let real = facts.real_text();
             let recorded = facts.recorded_text();
             let rows = [
-                Row::new(l.pick(texts::super_partition::REAL)).trail(Trail::Value(&real)),
-                Row::new(l.pick(texts::super_partition::RECORDED)).trail(Trail::Value(&recorded)),
+                Row::new(l.pick(texts::super_partition::REAL)).trail(Trail::Text(&real)),
+                Row::new(l.pick(texts::super_partition::RECORDED)).trail(Trail::Text(&recorded)),
             ];
             let y = widgets::list(&mut c, t, f, y, &rows).bottom;
             if facts.behind() {
@@ -2046,49 +2054,92 @@ pub fn super_page(cx: &Ctx) -> Frame {
             }
         }
     };
-    let choices = [
-        SuperChoice::Record,
-        SuperChoice::Resize(SuperChoice::SIZES[0]),
-        SuperChoice::Resize(SuperChoice::SIZES[1]),
-        SuperChoice::Resize(SuperChoice::SIZES[2]),
-        SuperChoice::Resize(SuperChoice::SIZES[3]),
-    ];
+    // What the page can do besides the size: recording the real size, and
+    // putting back the table a resize replaced. The size itself is the
+    // slider below, and is chosen by dragging it or typing one.
     let mut labels = Vec::new();
-    let mut notes = Vec::new();
     let mut picks = Vec::new();
-    let mut taken = Vec::new();
-    for choice in choices {
+    for choice in [SuperChoice::Record, SuperChoice::Restore] {
         if !s.super_choice_offered(choice) {
             continue;
         }
-        let (label, note) = match choice {
-            SuperChoice::Record => (l.pick(texts::super_partition::FIX).to_string(), l.pick(texts::super_partition::FIX_NOTE)),
-            SuperChoice::Resize(mib) => (
-                texts::super_partition::resize(l, skyward_super::megabyte(skyward_super::bytes_of_mib(mib))),
-                l.pick(texts::super_partition::RESIZE_NOTE),
-            ),
+        let label = match choice {
+            SuperChoice::Record => l.pick(texts::super_partition::FIX).to_string(),
+            SuperChoice::Restore => l.pick(texts::super_partition::RESTORE).to_string(),
+            SuperChoice::Resize => continue,
         };
         labels.push(label);
-        notes.push(note);
-        taken.push(choice);
         picks.push(Action::PickSuper(choice));
     }
-    if labels.is_empty() {
-        widgets::footnote(&mut c, t, f, y, l.pick(texts::super_partition::BEHIND));
-        return Frame::new(t, c, out, title, top);
+    let mut y = y;
+    if !labels.is_empty() {
+        let rows: Vec<Row<'_>> = labels
+            .iter()
+            .zip(&picks)
+            .map(|(label, pick)| {
+                let chosen = matches!(pick, Action::PickSuper(choice) if *choice == s.super_choice);
+                Row::new(label).trail(Trail::Check(chosen))
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        out.extend(hits(&list.rows, &picks));
+        y = list.bottom;
     }
-    let rows: Vec<Row<'_>> = labels
-        .iter()
-        .zip(&notes)
-        .zip(&taken)
-        .map(|((label, note), choice)| Row::new(label).subtitle(note).trail(Trail::Check(*choice == s.super_choice)))
-        .collect();
-    let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
-    out.extend(hits(&list.rows, &picks));
+    // The size it is to be, on a slider and in words; the slider takes the
+    // choice to a resize as it is dragged.
+    if s.super_choice_offered(SuperChoice::Resize) {
+        let facts = s.super_facts.as_ref().and_then(|facts| facts.as_ref().ok());
+        let level = facts.map_or(0.0, |facts| facts.level(s.super_mib_now()));
+        let label = texts::super_partition::resize(l, s.super_size_text());
+        let slider = widgets::slider_card(&mut c, t, f, y + t.m.card_gap, Caption::Resize, &label, level, None);
+        out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Super) });
+        let size = s.super_size_text();
+        let typed = widgets::list(
+            &mut c,
+            t,
+            f,
+            slider.bottom + t.m.card_gap,
+            &[Row::new(l.pick(texts::super_partition::TYPE_SIZE)).trail(Trail::Text(&size))],
+        );
+        out.extend(hits(&typed.rows, &[Action::Open(Screen::SuperSize)]));
+        y = typed.bottom;
+    }
     let (label, danger) = confirm_label(Confirm::Super, s);
-    let track = widgets::confirm(&mut c, t, f, list.bottom + t.m.card_gap, label, danger, s.confirm);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.card_gap, label, danger, s.confirm);
     out.push(Hit { rect: track, action: Action::Confirm(Confirm::Super) });
+    // What each of them does, under all of them: read after the choice is
+    // made, not beside each one.
+    let mut notes = track.y + track.h;
+    if let Some(Ok(facts)) = &s.super_facts {
+        if facts.behind() {
+            notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::FIX_NOTE));
+        }
+        if s.super_choice_offered(SuperChoice::Resize) {
+            notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::RESIZE_NOTE));
+        }
+        if facts.kept {
+            notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::RESTORE_NOTE));
+        }
+    }
+    let _ = notes;
     Frame::new(t, c, out, title, top)
+}
+
+/// The size super is to be made, typed on the keyboard: whole MiB, between
+/// the room the metadata records and the room userdata can give up.
+pub fn super_size(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let title = l.pick(texts::super_partition::TYPE_SIZE);
+    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.super_text);
+    if let Some(Ok(facts)) = &s.super_facts {
+        let note = texts::toast::super_size_range(l, facts.least_mib(), facts.most_mib());
+        widgets::footnote(&mut c, t, f, y, &note);
+    }
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c, out, title, top) }
 }
 
 /// The partitions whose filesystems can be repaired or made afresh as

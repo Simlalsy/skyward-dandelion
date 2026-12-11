@@ -137,6 +137,8 @@ pub enum Screen {
     /// Super: the room the partition has, the room its own metadata
     /// records, and what to do about the two.
     Super,
+    /// The size super is to be made, typed on the screen's keyboard.
+    SuperSize,
     /// Work on whole partitions under way, and how it ended: the
     /// filesystem page's, or what the system asked for before the recovery
     /// started.

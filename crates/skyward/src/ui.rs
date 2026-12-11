@@ -25,6 +25,7 @@ use skyward_install::{Detach, Installer, Options};
 use skyward_sys::bcb::{self, Work, REFORMATS};
 use skyward_sys::control::{Control, Request};
 use skyward_sys::Power;
+use skyward_super::Step as SuperStep;
 use skyward_files::Ownership;
 use skyward_block::usb::{self, Drive};
 use skyward_net::download::{self, Failure};
@@ -2707,7 +2708,7 @@ impl Pages<'_> {
             // Super's own metadata is read from the disk, and written to it,
             // without a worker: the writes take a moment and the page says
             // what happened.
-            Effect::ReadSuper => self.app.set_super_facts(superwork::facts().map(Into::into).map_err(|e| format!("{e:#}"))),
+            Effect::ReadSuper => self.app.set_super_facts(superwork::facts().map(Into::into)),
             Effect::ApplySuper(choice) => self.super_apply(choice)?,
             Effect::Filesystem { name, action } => self.filesystem(&name, action, now)?,
             Effect::Backup { parts, place, compress, verify } => self.back_up(parts, place, compress, verify, now)?,
@@ -2993,19 +2994,21 @@ impl Pages<'_> {
     /// made another size: done here rather than in a worker, since the writes
     /// take moments and the page says what happened after each one.
     fn super_apply(&mut self, choice: SuperChoice) -> Result<()> {
-        self.app.super_started("super: starting");
+        self.app.super_started(SuperStep::Starting);
+        let mib = self.app.state.super_mib_now();
         let outcome = {
             let app = &mut self.app;
-            let mut report = move |said: &str| {
-                let _ = skyward_sys::kmsg(said);
-                app.super_said(said);
+            let mut report = move |step: SuperStep| {
+                let _ = skyward_sys::kmsg(&format!("super: {step}"));
+                app.super_said(step);
             };
             match choice {
                 SuperChoice::Record => superwork::record_real(&mut report),
-                SuperChoice::Resize(mib) => superwork::resize(mib, &mut report),
+                SuperChoice::Resize => superwork::resize(mib, &mut report),
+                SuperChoice::Restore => superwork::restore(&mut report),
             }
         };
-        self.app.super_ended(outcome.map_err(|e| format!("{e:#}")));
+        self.app.super_ended(outcome);
         Ok(())
     }
 
