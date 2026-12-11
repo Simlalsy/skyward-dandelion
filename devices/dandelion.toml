@@ -56,6 +56,9 @@ ready_property = "hwservicemanager.ready"
 # trusted applications (the -r/-t words are their UUIDs, as the phone's own
 # microtrust.rc gives them) and serves the keymaster over /dev/teei_client.
 # It starts before the key service, which retries until the TEE answers.
+# It was built against the system's own libraries — liblog among them — so the
+# installed system's lib64 is searched after the vendor's; without it the
+# loader stops before the daemon runs at all.
 [[service]]
 path = "/vendor/bin/teei_daemon"
 args = [
@@ -81,7 +84,7 @@ args = [
     "-t", "7b66512021214487ba710a51d7ea78fe",
     "-t", "09010000000000000000000000000000",
 ]
-libraries = ["/vendor/lib64", "/vendor/lib64/hw"]
+libraries = ["/vendor/lib64", "/vendor/lib64/hw", "/mnt/system/system/lib64"]
 user = "root"
 groups = ["root"]
 

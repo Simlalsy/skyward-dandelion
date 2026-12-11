@@ -10,7 +10,7 @@ device does instead, every change made to the tree, and what was verified on rea
 
 Forked from https://github.com/kirklin/skyward (GPL-3.0). All changes stay under the same licence.
 
-> Status: **port complete, each feature verified on hardware one by one, decryption included**. Display (fbdev backend), touch (including touch wake), TEE/keymaster/gatekeeper (TWRP Android 11 library set + real linker64), super mount, `/metadata` (`md_udc`), BCB (`misc→para`), backup/restore, installing a zip, formatting, and the Chinese UI all run on the Redmi 9A. On decryption: we established that `pKMblob` in `keymaster_key_blob` is only an 8-byte marker stamped by keystore2's `km_compat` (not a container); the code is implemented as strip-the-marker with a fallback that keeps it, and a re-encrypted `/data` was later produced and decrypted end to end on hardware (§23, §24).
+> Status: **port complete, each feature verified on hardware one by one, decryption included**. Display (fbdev backend), touch (including touch wake), TEE/keymaster/gatekeeper (TWRP Android 11 library set + real linker64), super mount, `/metadata` (`md_udc`), BCB (`misc→para`), backup/restore, installing a zip, formatting, and the Chinese UI all run on the Redmi 9A. On decryption: we established that `pKMblob` in `keymaster_key_blob` is only an 8-byte marker stamped by keystore2's `km_compat` (not a container); the code is implemented as strip-the-marker with a fallback that keeps it, and a re-encrypted `/data` was later produced and decrypted end to end on hardware (§23, §24). The images built since 2026-12-11 do not get the keymaster up (§39), so that verification belongs to r15 and the service needs to be put right again before decryption works on a new image.
 > Target scope: **B — complete port including decryption**. This document keeps every technical fact already established, so later work needs no re-investigation.
 
 ## 1. Achieved (boots + root adb)
@@ -1236,3 +1236,75 @@ red above blue still gets the two swapped.
   a page reaches the panel, not what is drawn.
 - With the fix, swiping no longer tears, and a frame grabbed after a swipe holds
   one copy of each glyph.
+
+### Measured again on r17 (2026-12-11)
+
+- Blanked, the panel showed `pan 0,0`; the first tap to wake panned it to
+  `0,1600`: the frame after a wake goes into the next page, not into the one the
+  panel comes back on.
+- A swipe panned `0,0`, then `0,1600`, then `0,3200`, and a frame read out of the
+  framebuffer while the list was moving held one scroll position from its top
+  edge to its bottom edge.
+
+## 37. The pages can be looked at without a phone
+
+`cargo run --release -p skyward-preview -- out --device dandelion` draws every
+page of the shell at the panel's size into `out/`, and the Build workflow does
+it on every push — in Chinese and in English — uploading the pictures as the
+artifact `pages`. A change to what a page says, or to how a row fits, can then
+be looked at on the computer: a 720-wide panel wraps a line where a 1080-wide
+one does not, and the pages go through the same drawing code the phone runs.
+
+What the pictures are not: they are long screenshots, so the page title the app
+inks over the content is left out, and the phone's own readings — memory,
+storage, patch level — are the ones `ported()` in the preview gives a phone
+that is not the preview's own.
+
+## 38. What the MTP log does not say, and the 4 GiB the protocol cannot carry
+
+The line the daemon writes for every reply gave its parameters and the reason a
+transfer failed, but not the bytes of data the reply carried. `0x9801`
+(GetObjectPropsSupported) answers with the list of properties an object has, so
+in the log it read like an empty answer. The line now says how many bytes went
+with it — `-> 0x2001 with 0 params, 212 bytes of data` — and
+`a_reply_carries_data_the_log_can_count` holds the count and the dataset
+together. Nothing about the answer itself changed.
+
+The sizes MTP carries are 32 bits, so an object of 4 GiB or more cannot be named
+by its size. Windows sends `0xFFFFFFFF` to mean "this big or bigger"; the daemon
+keeps the real size in 64 bits, clamps the reply's field to `u32::MAX` where the
+protocol has one (`dataset.rs`, `responder.rs`), and reads a transfer that runs
+to a short packet as unbounded (`kernel.rs`). A partial transfer's length is a
+32-bit parameter, so the count of bytes sent fits it by construction. What the
+protocol does not allow is telling a computer the size of such a file.
+
+## 39. The key service: the daemon runs now, the keymaster still aborts
+
+Two faults stood between this recovery and a decrypted data partition on
+2026-12-11. One of them is mended.
+
+**The TEE daemon could not load.** `teei_daemon` was ending with status 1 about
+once a second — 1,600 restarts in the time it took to look — and running it by
+hand gave the reason the log could not: `linker: CANNOT LINK EXECUTABLE
+"/vendor/bin/teei_daemon": library "liblog.so" not found`. Its config named only
+the vendor's directories for libraries, and `liblog` is the installed system's.
+`devices/dandelion.toml` now searches `/mnt/system/system/lib64` after the
+vendor's, and on the image built with that change (r18) the daemon starts and
+stays up.
+
+**The keymaster aborts instead.** With the TEE up, the keymaster the phone's own
+init runs — `/vendor/bin/hw/android.hardware.keymaster@4.0-service.beanpod` — now
+ends with `signal: 6 (SIGABRT)` about once a second, and run by hand it says only
+`libc: Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)`. The message an abort carries
+goes to logd, and this recovery never gets logd up (`logd not started, and kept
+off: logd.ready is None after 5000 ms`), so the reason is lost. Until that
+service registers, the decrypt page has no keymaster to ask.
+
+**A note on `/dev`.** On one boot the framebuffer, the input devices and the TEE
+nodes were all missing: `/dev` held seven entries, and `/proc/self/mountinfo`
+showed a second tmpfs mounted over it (id 40 over init's id 15), hiding
+everything the first held. Unmounting the two brought back 112 entries. Nothing
+here mounts `/dev` — `skyward-system-init` does, but only as a system's first
+program, and it was not running — and two later boots stayed whole for the 228 s
+each was watched, so what did it is not known yet. It is worth knowing: the same
+mount would take the device nodes away from every program started after it.
