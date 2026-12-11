@@ -297,6 +297,10 @@ fn a_reply_carries_data_the_log_can_count() {
     // came with a dataset read the same as one that came with nothing: the
     // properties an object has looked like an empty answer.
     let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
+    // Asking for an object's properties is refused without a session, so one
+    // is opened first: the answer is `SESSION_NOT_OPEN` otherwise, and this
+    // test would fail with the code's number rather than the count's.
+    assert_eq!(r.answer(&cmd(op::OPEN_SESSION, &[1]), None).code, response::OK);
     let reply = r.answer(&cmd(op::GET_OBJECT_PROPS_SUPPORTED, &[u32::from(format::UNDEFINED)]), None);
     assert_eq!(reply.code, response::OK);
     let counted = reply.data_len();
