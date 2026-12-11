@@ -28,7 +28,7 @@ recovery。
 | 备份与恢复 | boot、dtbo 与各 vbmeta 镜像备份带校验；一次恢复写回 vbmeta_system、vbmeta_vendor、recovery、nvram、nvdata、nvcfg、protect1、protect2、persist，结果 `backup restored, all but []`；另有 7.3 GiB 备份（system、vendor、product、odm、system_ext、data、内部存储）恢复同样 `all but []` |
 | 挂载、文件管理 | 界面内挂载 super 中的 system、vendor、product、odm、system_ext；解密后 `/sdcard` 可用 |
 | ADB | recovery 运行时可获得 root shell |
-| 程序日志 | r23 起 recovery 的 `logd` 能跑，手机自己的程序写得进去（`logdw` 是 0222），它收下的内容写进 `/cache/recovery/log`，下一次开机时翻成 `last_log`：一个以 uid 1000 运行的程序写的行，重启之后还在 |
+| 程序日志 | r23 起 recovery 的 `logd` 能跑，手机自己的程序写得进去（`logdw` 是 0222），它收下的内容写进 `/cache/recovery/log`，下一次开机时翻成 `last_log`：一个以 uid 1000 运行的程序写的行，重启之后还在。r25 起内核自己那份日志也进同一个文件，从 `/dev/kmsg` 读，开头就是内核的第一行 |
 | 署名信息 | 「关于」页：构建者 Simlalsy，原著者 kirklin |
 
 安装器、模块加载、双系统等其余功能来自上游项目，详见
@@ -50,10 +50,11 @@ recovery。
 - **钥匙跟着「打开分区的那个进程」。** 从 `adb shell` 读 `/data` 下的文件会得到
   `Required key not available`：钥匙是对打开分区的那个进程放进去的，而 recovery 自己的文件管理与
   MTP 服务就是那个进程。
-- **日志是用户态那一份。** `/cache/recovery/log` 是这次开机以来 `logd` 收下的，`last_log` 是上一次的
-  （[§42](docs/dandelion.zh-CN.md#42-日志活过重启把-logd-手里的东西写下来)）。内核缓冲不在里面——
-  这里 logd 的内核缓冲读出来是空的，recovery 自己的内核日志行留在 `/skyward/run/recovery.log`；
-  enforcing 构建下仍要 SELinux 允许手机自己的程序写。
+- **日志两半都在。** `/cache/recovery/log` 里有内核自己那份、从开机第一行起
+  （[§43](docs/dandelion.zh-CN.md#43-内核自己那份日志也进文件)），也有这次开机以来 `logd` 收下的
+  （[§42](docs/dandelion.zh-CN.md#42-日志活过重启把-logd-手里的东西写下来)），`last_log` 是上一次的。
+  内核那半是环形缓冲的最后一段——开机很久之后才开始读的话，最早的驱动行可能已被挤掉；enforcing
+  构建下仍要 SELinux 允许手机自己的程序写。
 
 ## 署名与许可
 

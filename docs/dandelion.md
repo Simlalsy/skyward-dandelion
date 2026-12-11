@@ -1500,8 +1500,62 @@ the modes the stock rules ask for: `logdw` 0222, `logdr` and `logd` 0666.
   still in it — and started a fresh `log` with the new boot's entries (49,385
   bytes, 24 of them from `hwservicemanager`): the log survives the reboot.
 
-**What it does not do.** The kernel buffer is not in the file: logd's kernel
-buffer reads empty here, and the recovery's own kernel-log lines are already
-kept in `/skyward/run/recovery.log`. The event and statistics buffers hold
-binary records and are left out. SELinux still decides who may write in an
-enforcing build; this recovery runs permissive.
+**What it does not do.** The event and statistics buffers hold binary records
+and are left out. SELinux still decides who may write in an enforcing build;
+this recovery runs permissive. The kernel's own log is not logd's: §43 reads
+it from the ring buffer and puts it in the same file.
+
+## 43. The kernel's own log goes in the file too
+
+§42 kept what `logd` held, and that turned out to be the user-space half. On
+this phone logd's kernel buffer reads empty: logd collects kernel records only
+when `ro.logd.kernel` is true, it is false here, and a read-only property set
+before this recovery runs is not something the recovery can turn on. So the
+boot's drivers — the half that says why a touch panel or a charger did not come
+up — were not in the file.
+
+**Read the ring, not the buffer.** `/dev/kmsg` is the kernel's own ring, and a
+fresh reader gets what the ring still holds from the boot's first line. That is
+better than switching logd's collector on would be: logd starts minutes into
+the boot and would begin there, and every driver that came up before it would
+be missing. The recovery opens `/dev/kmsg` without blocking, reads until there
+is nothing more to read, keeps the last 1 MiB of it, and writes those lines
+before the logd follower starts — so a file opens with the kernel's first words.
+Then it clears the non-blocking flag on the same descriptor and follows: the
+ring is behind the reader, and a read waits for the next record.
+
+**The time.** A record names the microseconds since the phone started, and the
+file is written in the clock the recovery sets from the RTC. Where the two meet
+is the moment the phone started: `CLOCK_REALTIME` minus `CLOCK_BOOTTIME`, taken
+once. The milliseconds in a kernel line are a thousand of those microseconds,
+not the microseconds themselves — the first cut of this got that wrong and
+every kernel line read `.000`.
+
+**The line.** The same row as logcat's: the time, the writer, the letter, the
+tag and the text. The kernel does not say which process a record is about, so
+the writer's columns are zero and the tag is `kernel`; the letter comes from the
+kernel's own level, its emergencies and criticals being `F`, its errors `E`, its
+warnings `W`, its notices `I` and its debug lines `D`.
+
+**Two writers, one file.** The kernel reader and the logd follower are two
+threads and write the same file: each takes the count and the file under a
+mutex, so a line is never cut in two, and the 4 MiB turnover is the same for
+both.
+
+**On r25 (2026-12-11):**
+
+- The file opened with the kernel's own first line —
+  `Booting Linux on physical CPU 0x0000000000 [0x410fd034]` and the
+  `Linux version 4.19.127-perf-gbb0f387b2ec1 … #1 SMP PREEMPT Tue Apr 11
+  13:22:31 CST 2023` line — and ran through the ISP probe, the PPM tables and
+  the battery readings to the logd lines at the end.
+- 6,101 lines, 5,819 of them kernel's; 6,723 kernel lines in the file carry a
+  millisecond that is not `.000`.
+- The last lines were still the user-space ones (`sh`, `wc` audit lines from
+  logd): the two halves are in one file, as intended.
+
+**What it does not do.** A record longer than the 8 KiB read is split by the
+kernel and its continuation carries an empty text, which is dropped rather than
+mangled into a line of its own; no MTK line on this phone comes close. The ring
+keeps only its last part, so a boot that logs very early and then runs long can
+lose its first driver lines before the recovery starts reading.

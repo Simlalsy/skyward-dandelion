@@ -114,17 +114,78 @@ pub fn civil(seconds: u32) -> (i64, u32, u32, u32, u32, u32) {
 /// Puts `entry` in the one line the file keeps for it, as logcat would show
 /// it: the time, the writer, the priority letter, the tag and the text.
 pub fn line(entry: &Entry) -> String {
-    let (year, month, day, hour, minute, second) = civil(entry.seconds);
     let text: String = entry.text.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    row(entry.seconds as u64, entry.nanoseconds, entry.pid, entry.tid as i64, priority_letter(entry.priority), &entry.tag, &text)
+}
+
+/// One line of the file, which every writer in it shares the shape of: the
+/// time, who wrote it, the priority letter, the tag and the text, with the
+/// text kept to a line of its own.
+fn row(seconds: u64, nanoseconds: u32, pid: i32, tid: i64, letter: char, tag: &str, text: &str) -> String {
+    let (year, month, day, hour, minute, second) = civil(u32::try_from(seconds).unwrap_or(u32::MAX));
     format!(
-        "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{ms:03} {pid:>5} {tid:>5} {p} {tag}: {text}",
-        ms = entry.nanoseconds / 1_000_000,
-        pid = entry.pid,
-        tid = entry.tid,
-        p = priority_letter(entry.priority),
-        tag = entry.tag,
+        "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{ms:03} {pid:>5} {tid:>5} {letter} {tag}: {text}",
+        ms = nanoseconds / 1_000_000,
+        pid = pid,
+        tid = tid,
+        letter = letter,
+        tag = tag,
         text = text.trim_end(),
     )
+}
+
+/// A record of the kernel's own log, as `/dev/kmsg` hands it a reader: the
+/// priority as the kernel numbers it, the microseconds since the phone
+/// started, and the text after the semicolon that ends the header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kernel {
+    /// The kernel's own level, `KERN_*`: 0 is an emergency and 7 a debug
+    /// line.
+    pub level: u8,
+    pub microseconds: u64,
+    pub text: String,
+}
+
+/// The record in `line`, or `None` when the line is not one `/dev/kmsg`
+/// would send: `pri,seq,usec,flags;text`.
+pub fn kernel_record(line: &str) -> Option<Kernel> {
+    let (head, text) = line.split_once(';')?;
+    let mut fields = head.split(',');
+    let priority: u32 = fields.next()?.trim().parse().ok()?;
+    let _seq = fields.next()?;
+    let microseconds: u64 = fields.next()?.trim().parse().ok()?;
+    let _flags = fields.next()?;
+    // A continuation of a record too long for one read repeats the header
+    // with an empty text; it is the same line, so it is not one of its own.
+    if text.is_empty() {
+        return None;
+    }
+    Some(Kernel { level: (priority & 7) as u8, microseconds, text: text.trim_start().to_string() })
+}
+
+/// The kernel's levels put in the letters logcat uses: its emergencies,
+/// alerts and criticals are failures, its errors are errors, and its debug
+/// lines are debug.
+fn kernel_letter(level: u8) -> char {
+    match level & 7 {
+        0..=2 => 'F',
+        3 => 'E',
+        4 => 'W',
+        5 | 6 => 'I',
+        _ => 'D',
+    }
+}
+
+/// The line the file keeps for a kernel record. The kernel does not say
+/// which process a record is about, so the writer's columns are zero, as
+/// logcat shows them for a line that came from the kernel.
+pub fn kernel_line(record: &Kernel, boot: u64) -> String {
+    let seconds = boot + record.microseconds / 1_000_000;
+    // The record names microseconds; the line's milliseconds are a thousand
+    // of those, and the rest of the microsecond is below what it shows.
+    let nanoseconds = ((record.microseconds % 1_000_000) * 1_000) as u32;
+    let text: String = record.text.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    row(seconds, nanoseconds, 0, 0, kernel_letter(record.level), "kernel", &text)
 }
 
 /// Where this run's entries are kept, once the partition they are on is
@@ -154,27 +215,190 @@ pub fn keep(logs: &skyward_config::Logs) -> anyhow::Result<std::path::PathBuf> {
         .append(true)
         .open(&log)
         .with_context(|| format!("open {}", log.display()))?;
-    let kept = folder.clone();
+    let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let kept = std::sync::Arc::new(Kept {
+        folder: folder.clone(),
+        log: std::sync::Mutex::new(file),
+        written: std::sync::Mutex::new(written),
+    });
+
+    // The kernel's own log first: it is the part logd's buffers do not hold.
+    // Its records name the time since the phone started, and the clock the
+    // file is written in is the realtime one, so where the two meet is the
+    // moment the phone started. What the ring holds from before this reader
+    // is put in the file here, before the thread that follows it is started,
+    // so that a file opens with the kernel's first words.
+    let boot = boot_epoch();
+    let mut ring = kernel_start(&kept, boot).context("start the kernel's log")?;
+    let following = kept.clone();
+    std::thread::Builder::new().name("kernel log".into()).spawn(move || {
+        if let Err(e) = kernel_follow(&mut ring, &following, boot) {
+            let _ = skyward_sys::kmsg(&format!("the kernel's log is not kept in {}: {e:#}", following.folder.display()));
+        }
+    })?;
+
+    let following = kept.clone();
     std::thread::Builder::new().name("logfile".into()).spawn(move || {
-        if let Err(e) = follow(&kept, file) {
-            let _ = skyward_sys::kmsg(&format!("the log is not kept in {}: {e:#}", kept.display()));
+        if let Err(e) = follow(&following) {
+            let _ = skyward_sys::kmsg(&format!("the log is not kept in {}: {e:#}", following.folder.display()));
         }
     })?;
     Ok(log)
 }
 
+/// The file this run's lines go in, shared by the two writers: the kernel's
+/// own log and what logd holds. Each line is written whole, and the file is
+/// turned over when it has grown to [`TURNS_OVER`].
+#[cfg(target_os = "android")]
+struct Kept {
+    folder: std::path::PathBuf,
+    log: std::sync::Mutex<std::fs::File>,
+    written: std::sync::Mutex<u64>,
+}
+
+#[cfg(target_os = "android")]
+impl Kept {
+    /// Put one line in the file, turning it over when it has grown to
+    /// [`TURNS_OVER`]: what this run kept so far then becomes `last_log`.
+    fn put(&self, line: &str) -> anyhow::Result<()> {
+        use anyhow::Context;
+        use std::io::Write;
+
+        let mut text = String::with_capacity(line.len() + 1);
+        text.push_str(line);
+        text.push('\n');
+        // The kernel's writer and logd's are two threads, and a line is not
+        // to be cut in two by the other's: the counters and the file are
+        // taken one after the other.
+        let mut written = self.written.lock().expect("the count is not poisoned");
+        let mut log = self.log.lock().expect("the log is not poisoned");
+        if *written + text.len() as u64 > TURNS_OVER {
+            let path = self.folder.join(LOG);
+            let _ = std::fs::rename(&path, self.folder.join(LAST_LOG));
+            *log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .with_context(|| format!("open {}", path.display()))?;
+            *written = 0;
+        }
+        log.write_all(text.as_bytes()).context("write a line of the log")?;
+        log.flush().context("flush the log")?;
+        *written += text.len() as u64;
+        Ok(())
+    }
+}
+
+/// Where `/dev/kmsg` hands its records: the kernel's ring buffer, which is
+/// what `/proc/kmsg` copies but which more than one reader may follow.
+#[cfg(target_os = "android")]
+const KMSG: &str = "/dev/kmsg";
+
+/// The same path, as the kernel's `open` takes it.
+#[cfg(target_os = "android")]
+const DEVKMSG: &std::ffi::CStr = c"/dev/kmsg";
+
+/// The most of the kernel's log the file starts with. The ring may hold more
+/// than this and the whole of it would crowd out what the phone's programs
+/// logged, so only its last part is kept.
+#[cfg(target_os = "android")]
+const KERNEL_AT_START: usize = 1024 * 1024;
+
+/// The epoch second the phone started in, as its own clock tells it.
+#[cfg(target_os = "android")]
+fn boot_epoch() -> u64 {
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    let mut up: libc::timespec = unsafe { std::mem::zeroed() };
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) };
+    let since = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut up) };
+    if read != 0 || since != 0 {
+        return 0;
+    }
+    (now.tv_sec as u64).saturating_sub(up.tv_sec.max(0) as u64)
+}
+
+/// Open the kernel's log and put what its ring still holds from the boot's
+/// start in the file, then hand the ring on to [`kernel_follow`]: it is read
+/// without blocking until it is empty, so that the start is taken and no
+/// record is waited for.
+#[cfg(target_os = "android")]
+fn kernel_start(kept: &Kept, boot: u64) -> anyhow::Result<std::fs::File> {
+    use anyhow::Context;
+    use std::os::unix::io::FromRawFd;
+
+    let fd = unsafe { libc::open(DEVKMSG.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| format!("open {KMSG}"));
+    }
+    let mut ring = unsafe { std::fs::File::from_raw_fd(fd) };
+    let mut buffer = vec![0u8; 8192];
+
+    // What the ring holds from before this reader was here.
+    let mut start: Vec<String> = Vec::new();
+    let mut held = 0usize;
+    loop {
+        match std::io::Read::read(&mut ring, &mut buffer) {
+            Ok(n) if n > 0 => {
+                for line in String::from_utf8_lossy(&buffer[..n]).lines() {
+                    let Some(record) = kernel_record(line) else { continue };
+                    let line = kernel_line(&record, boot);
+                    held += line.len() + 1;
+                    start.push(line);
+                }
+                // The ring is a ring: what is over the file's share of it
+                // goes from the front, the newest being what a reader wants.
+                while held > KERNEL_AT_START && !start.is_empty() {
+                    held -= start.remove(0).len() + 1;
+                }
+            }
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => return Err(e).context("read the kernel's log"),
+        }
+    }
+    for line in &start {
+        kept.put(line)?;
+    }
+    // What the ring held is behind the reader now: a read waits for the next
+    // record rather than finding the old ones again.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags >= 0 {
+        unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) };
+    }
+    Ok(ring)
+}
+
+/// Follow the kernel's own log from where [`kernel_start`] left it, putting
+/// each record in the file as the kernel writes it.
+#[cfg(target_os = "android")]
+fn kernel_follow(ring: &mut std::fs::File, kept: &Kept, boot: u64) -> anyhow::Result<()> {
+    use anyhow::Context;
+
+    let mut buffer = vec![0u8; 8192];
+    loop {
+        let n = std::io::Read::read(ring, &mut buffer).context("read the kernel's log")?;
+        if n == 0 {
+            return Ok(()); // the ring is gone
+        }
+        for line in String::from_utf8_lossy(&buffer[..n]).lines() {
+            if let Some(record) = kernel_record(line) {
+                kept.put(&kernel_line(&record, boot))?;
+            }
+        }
+    }
+}
+
 /// Ask logd for the entries it holds from before this reader connected, then
 /// every entry after, and put each in the file.
 #[cfg(target_os = "android")]
-fn follow(folder: &std::path::Path, mut log: std::fs::File) -> anyhow::Result<()> {
+fn follow(kept: &Kept) -> anyhow::Result<()> {
     use anyhow::Context;
     use std::io::Write;
 
-    let mut written = log.metadata().map(|m| m.len()).unwrap_or(0);
     let mut packet = [0u8; 4096];
     {
-        // What it held before this reader was there: the boot's own start,
-        // the kernel's lines and the phone's first programs among them.
+        // What it held before this reader was there: the boot's own start
+        // and the phone's first programs among it.
         let mut dump = reader().context("open logd's reader socket")?;
         dump.write_all(format!("dumpAndClose{LIDS}").as_bytes()).context("ask for what logd holds")?;
         loop {
@@ -182,7 +406,9 @@ fn follow(folder: &std::path::Path, mut log: std::fs::File) -> anyhow::Result<()
             if n == 0 {
                 break;
             }
-            put(folder, &mut log, &mut written, &packet[..n])?;
+            if let Some(entry) = parse(&packet[..n]) {
+                kept.put(&line(&entry))?;
+            }
         }
     }
     // And everything from here on.
@@ -193,34 +419,10 @@ fn follow(folder: &std::path::Path, mut log: std::fs::File) -> anyhow::Result<()
         if n == 0 {
             return Ok(()); // logd stopped, or closed the reader
         }
-        put(folder, &mut log, &mut written, &packet[..n])?;
+        if let Some(entry) = parse(&packet[..n]) {
+            kept.put(&line(&entry))?;
+        }
     }
-}
-
-/// Put one packet in the file, turning it over when it has grown to
-/// [`TURNS_OVER`]: what this run kept so far then becomes `last_log`.
-#[cfg(target_os = "android")]
-fn put(folder: &std::path::Path, log: &mut std::fs::File, written: &mut u64, packet: &[u8]) -> anyhow::Result<()> {
-    use anyhow::Context;
-    use std::io::Write;
-
-    let Some(entry) = parse(packet) else { return Ok(()) };
-    let mut line = line(&entry);
-    line.push('\n');
-    if *written + line.len() as u64 > TURNS_OVER {
-        let log_path = folder.join(LOG);
-        let _ = std::fs::rename(&log_path, folder.join(LAST_LOG));
-        *log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .with_context(|| format!("open {}", log_path.display()))?;
-        *written = 0;
-    }
-    log.write_all(line.as_bytes()).context("write a line of the log")?;
-    log.flush().context("flush the log")?;
-    *written += line.len() as u64;
-    Ok(())
 }
 
 /// A reader's socket to logd, which is a packet socket: liblog's own reader
@@ -310,5 +512,36 @@ mod tests {
     fn a_text_of_several_lines_stays_one_line() {
         let entry = parse(&packet(5, "init", "first\nsecond")).unwrap();
         assert_eq!(line(&entry), "2026-12-11 11:42:09.735   981   981 W init: first second");
+    }
+
+    #[test]
+    fn a_kernel_record_is_read_for_its_level_and_its_age() {
+        // As /dev/kmsg hands one: the priority, the record's number, the
+        // microseconds since the phone started, the flags and the text.
+        let record = kernel_record("6,1234,4567890,-;[mtk] charger ready").unwrap();
+        assert_eq!((record.level, record.microseconds), (6, 4_567_890));
+        assert_eq!(record.text, "[mtk] charger ready");
+        assert_eq!(kernel_record("no header here"), None);
+        // A record too long for one read continues with an empty text, which
+        // is not a line of its own.
+        assert_eq!(kernel_record("6,1235,4567891,c;"), None);
+    }
+
+    #[test]
+    fn a_kernel_line_says_the_time_the_phone_started_and_what_the_kernel_said() {
+        // The kernel counts from the start of the phone, the file from 1970.
+        let boot = 1_796_989_329 - 90; // ninety seconds into the phone's life
+        let record = kernel_record("4,77,90123456,-;[mtk] charger ready").unwrap();
+        // 90 seconds and 123 milliseconds, as the microseconds name them.
+        assert_eq!(kernel_line(&record, boot), "2026-12-11 11:42:09.123     0     0 W kernel: [mtk] charger ready");
+    }
+
+    #[test]
+    fn the_kernels_levels_are_letters_as_logcat_writes_them() {
+        assert_eq!(kernel_letter(0), 'F', "an emergency");
+        assert_eq!(kernel_letter(3), 'E', "an error");
+        assert_eq!(kernel_letter(4), 'W', "a warning");
+        assert_eq!(kernel_letter(6), 'I', "a notice");
+        assert_eq!(kernel_letter(7), 'D', "a debug line");
     }
 }
