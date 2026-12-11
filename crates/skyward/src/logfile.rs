@@ -13,8 +13,6 @@
 //! RTC is: the phone's own logd keeps its entries in UTC too, and a reader
 //! converts them to the zone it shows.
 
-use std::path::PathBuf;
-
 /// The buffers a reader asks for: the main one, the system's and the crash
 /// buffer's. The event and statistics buffers hold binary records, not the
 /// priority, tag and text this file keeps, and the kernel buffer is empty
@@ -132,11 +130,11 @@ pub fn line(entry: &Entry) -> String {
 /// Where this run's entries are kept, once the partition they are on is
 /// mounted and the file a run before kept has been turned over.
 #[cfg(target_os = "android")]
-pub fn keep(logs: &skyward_config::Logs) -> anyhow::Result<PathBuf> {
+pub fn keep(logs: &skyward_config::Logs) -> anyhow::Result<std::path::PathBuf> {
     use anyhow::{ensure, Context};
 
     let partition = skyward_block::fstab::mount(&logs.partition)?;
-    let folder = PathBuf::from(&logs.folder);
+    let folder = std::path::PathBuf::from(&logs.folder);
     ensure!(
         folder.starts_with(&partition),
         "[logs] folder {} is not on {}, which {} mounts",
