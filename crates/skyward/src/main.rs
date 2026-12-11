@@ -967,7 +967,9 @@ fn recovery() -> Result<()> {
         claim::claim(&mut cfg)?;
         // The room the phone came with, for putting the factory sizes back:
         // a build the phone maker laid out differently says its own here,
-        // and the page reads it as it draws.
+        // and the page reads it as it draws. What works on the table is the
+        // phone build's alone, so the hand-over is too.
+        #[cfg(target_os = "android")]
         if let Some(super_partition) = &cfg.super_partition {
             skyward_super::set_stock(super_partition.stock);
         }
