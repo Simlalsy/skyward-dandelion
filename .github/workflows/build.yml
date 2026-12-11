@@ -65,6 +65,30 @@ jobs:
       - name: Lint what runs on the phone
         run: cargo ndk -t arm64-v8a --platform 30 clippy --locked --workspace --all-targets -- -D warnings
 
+  # The pages are drawn on the computer, so a change to what they say or how
+  # they are laid out can be looked at without a phone: every page of the
+  # shell, in the shape of the panel this fork ports to, is uploaded as a
+  # picture. `--device` picks the panel out of devices/, and without it the
+  # preview's own is drawn.
+  pages:
+    name: Draw the pages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Draw the pages the phone shows
+        run: cargo run --locked --release -p skyward-preview -- pages-dandelion --device dandelion
+      - name: Draw them in English too
+        run: cargo run --locked --release -p skyward-preview -- pages-dandelion-en --device dandelion --lang en
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pages
+          path: |
+            pages-dandelion/
+            pages-dandelion-en/
+          if-no-files-found: error
+          retention-days: 7
+
   tools:
     name: Build the recovery service and the packer
     runs-on: ubuntu-24.04

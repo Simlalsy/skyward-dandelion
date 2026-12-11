@@ -139,6 +139,14 @@ fn main() -> Result<()> {
     skyward_ui::canvas::watch_texts();
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Which phone the pages are drawn for: `--device` names one in devices/,
+    // and the preview's own — nezha, a 1080x2400 Xiaomi — is drawn when none
+    // is named. The fork of a phone whose panel is a different shape draws
+    // its own pages this way.
+    let device = match args.iter().position(|a| a == "--device") {
+        Some(k) => args.get(k + 1).ok_or_else(|| anyhow!("--device needs a codename"))?.clone(),
+        None => "nezha".to_string(),
+    };
     let font_path = font_path()?;
     let fonts = Fonts::load(&font_path, 0, root.join("resources/fonts/KirkMono-Regular.ttf"))?;
     eprintln!("font: {}", font_path.display());
@@ -146,7 +154,7 @@ fn main() -> Result<()> {
         eprintln!("axis {tag}: {min}..{max} (default {def})");
     }
 
-    let cfg = DeviceConfig::load(root.join("devices/nezha.toml"))?;
+    let cfg = DeviceConfig::load(root.join(format!("devices/{device}.toml")))?;
     let (w, h) = (cfg.display.width, cfg.display.height);
     let ppd = cfg.display.density as f32 / 160.0;
     let light = Theme::light(w, h, ppd);
@@ -172,7 +180,7 @@ fn main() -> Result<()> {
         _ => {}
     }
 
-    let info = nezha(&cfg);
+    let info = if device == "nezha" { nezha(&cfg) } else { ported(&cfg) };
     let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
     // Whole pages, the way a long screenshot shows them. The About page's
@@ -1626,6 +1634,44 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
             plugged: true,
         }),
         slot: Some(Slot::B),
+        snapshot: SnapshotState::None,
+        boot: Boot { unlocked: Some(true), verified: Some("orange".into()) },
+    }
+}
+
+/// The phone this fork ports to as its own `skyward info` prints it: the
+/// identity, SoC and panel come from the config, the rest is what the Redmi
+/// 9A reported (2 GB of memory, 32 GB of flash, the crDroid system it runs).
+fn ported(cfg: &DeviceConfig) -> DeviceInfo {
+    DeviceInfo {
+        model: cfg.device.model.clone(),
+        codename: cfg.device.codename.clone(),
+        soc: cfg.device.soc.clone(),
+        cpu: Cpu { cores: 8, max_khz: Some(2_000_000) },
+        ram_kib: 1_946_000,
+        panel: Some((cfg.display.width, cfg.display.height)),
+        screen: cfg.display.diagonal,
+        os_version: Some("crDroid 12.0".into()),
+        android: Some("16".into()),
+        locale: Some("zh-CN".into()),
+        time_zone: Some("Asia/Shanghai".into()),
+        security_patch: Some(PatchLevel { year: 2025, month: 8, day: 1 }),
+        kernel: "4.19.127-mtk".into(),
+        storage: Storage { total: 31_000_000_000, free: Some(8_000_000_000) },
+        battery: Some(Battery {
+            level: 76,
+            charge: Charge::Charging,
+            temp: Some(250),
+            health: Some("Good".into()),
+            cycles: None,
+            design: Some(5_000_000),
+            full: Some(4_600_000),
+            voltage: Some(4_100_000),
+            quick: false,
+            plugged: true,
+        }),
+        // The 9A has no second slot to hand a boot image to.
+        slot: None,
         snapshot: SnapshotState::None,
         boot: Boot { unlocked: Some(true), verified: Some("orange".into()) },
     }
