@@ -17,6 +17,10 @@ const CLAP_VERSION: &str = concat!(
 
 #[cfg(target_os = "android")]
 mod backup;
+// Built everywhere so that the command line it reads can be tested on the
+// computer; what reads it runs on the phone.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod claim;
 #[cfg(target_os = "android")]
 mod decrypt;
 #[cfg(target_os = "android")]
@@ -949,7 +953,10 @@ fn recovery() -> Result<()> {
         if !request.work.lasts() {
             bcb::clear(&misc)?;
         }
-        let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
+        let mut cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
+        // The phone answers to its own name before anything is written down
+        // under it: one image can serve a family of members.
+        claim::claim(&mut cfg)?;
         skyward_sys::kmsg(&format!(
             "{} {} by {} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,

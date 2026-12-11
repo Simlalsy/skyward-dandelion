@@ -8,6 +8,11 @@ A ready-to-flash recovery for the **Redmi 9A / 9A Sport** (`dandelion`, MediaTek
 720×1600), built on [kirklin/skyward](https://github.com/kirklin/skyward) — a recovery written in
 Rust from scratch.
 
+The same image is offered for the rest of the **blossom family** — `angelica`, `angelican`,
+`angelicain`, `cattail` (Redmi 9C, 9C NFC, 9 Activ, Poco C3): it calls itself by the name the phone
+reports on its kernel command line, so the pages name the member the image is running on. Only
+`dandelion` has been tested; see [§45](docs/dandelion.md#45-one-image-serves-the-blossom-family).
+
 **[Download the latest image](https://github.com/Simlalsy/skyward-dandelion/releases)** ·
 [What the port had to solve](docs/dandelion.md)
 

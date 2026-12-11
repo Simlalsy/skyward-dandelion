@@ -365,6 +365,12 @@ pub struct Device {
     /// System property that carries the vendor OS version.
     #[serde(default = "default_os_version_prop")]
     pub os_version_prop: String,
+    /// The other phones this image serves. One image is built on one member's
+    /// stock recovery, and the recovery calls a phone by the name its own
+    /// bootloader reports when the configuration says the family holds it.
+    /// Empty means the image serves the one phone it was built on.
+    #[serde(default)]
+    pub family: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -599,6 +605,16 @@ impl DeviceConfig {
 
     pub fn parse(text: &str) -> Result<Self> {
         let cfg: DeviceConfig = toml::from_str(text).context("parse device config")?;
+        for name in &cfg.device.family {
+            ensure!(
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                "[device] family: {name:?} is not a codename"
+            );
+            ensure!(
+                cfg.device.family.iter().filter(|member| *member == name).count() == 1,
+                "[device] family: {name} is named twice"
+            );
+        }
         for log in &cfg.wipe.logs {
             let path = Path::new(log);
             let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
@@ -858,6 +874,29 @@ mod tests {
         for bad in ["vendor/lib/libaedv.so", "/", "/vendor/lib/../libaedv.so", ""] {
             assert!(with("libaed.so", bad).is_err(), "{bad} is refused");
         }
+    }
+
+    #[test]
+    fn dandelion_serves_the_whole_blossom_family() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/dandelion.toml")).unwrap();
+        assert_eq!(
+            cfg.device.family,
+            ["dandelion", "angelica", "angelican", "angelicain", "cattail"],
+            "the members its one image is built to serve"
+        );
+        assert_eq!(cfg.device.codename, "dandelion", "and it is built on dandelion's stock recovery");
+    }
+
+    #[test]
+    fn a_family_is_a_list_of_codenames_named_once() {
+        let family = |list: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\nfamily = {list}\n"));
+        let cfg = family(r#"["x", "y"]"#).unwrap();
+        assert_eq!(cfg.device.family, ["x", "y"]);
+        assert!(family(r#"["x", "y", "x"]"#).is_err(), "a member is named once");
+        assert!(family(r#"["x", ""]"#).is_err(), "an empty name is no codename");
+        assert!(family(r#"["x y"]"#).is_err(), "a codename has no space in it");
+        let plain = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
+        assert!(plain.device.family.is_empty(), "no family means the one phone it is built on");
     }
 
     #[test]

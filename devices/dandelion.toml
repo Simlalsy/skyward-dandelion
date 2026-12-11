@@ -2,11 +2,20 @@
 # crDroid 16 (Android 16). The recovery is built on the device's own stock
 # Android 11 recovery image: its kernel, init, adbd, SELinux policy and
 # libraries stay, only the recovery service becomes Skyward.
+#
+# It is built on dandelion's stock recovery and serves the whole blossom
+# family: `family` below lists the members, and a phone that reports one of
+# those names on its kernel command line is called by it.
 
 [device]
 codename = "dandelion"
 brand = "Redmi"
 model = "Redmi 9A"
+# The family the image serves, as the phones name themselves on their kernel
+# command lines (`androidboot.hwname`): the Redmi 9A, 9C, 9C NFC, 9 Activ and
+# Poco C3 share one crDroid build tree, one dynamic partition layout and one
+# recovery image upstream.
+family = ["dandelion", "angelica", "angelican", "angelicain", "cattail"]
 ab = false
 soc = { hans = "联发科 Helio G25", hant = "聯發科 Helio G25", en = "MediaTek Helio G25" }
 os_version_prop = "ro.build.display.id"

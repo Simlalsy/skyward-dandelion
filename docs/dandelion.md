@@ -1585,3 +1585,53 @@ those rows, and a phone without them is spared the ones that would do nothing.
 **On r26 (2026-12-11):** the Advanced page drew 文件管理, 终端, 修复 SELinux
 上下文, 文件系统 and 导出日志, and no System update row; the home page and the
 install page were unchanged, having had none of the rows to lose.
+
+## 45. One image serves the blossom family
+
+The Redmi 9A is not on its own. The same board and the same dynamic partition
+layout carry several renamed siblings, and Lineage/crDroid and OrangeFox build
+them out of one tree:
+
+- crDroid's package asserts `dandelion`, `angelica`, `angelican`, `angelicain`,
+  `cattail` and the family's own name, `blossom`;
+- OrangeFox's `FOX_TARGET_DEVICES` lists exactly those and ships **one**
+  `recovery.img`.
+
+So dandelion's configuration names the family, and the image is offered as one
+image for its members:
+
+```toml
+[device]
+codename = "dandelion"
+family = ["dandelion", "angelica", "angelican", "angelicain", "cattail"]
+```
+
+The name is not read from what the image was built on but from what the phone
+says: this platform writes `androidboot.hwname=<codename>` on the kernel
+command line. At boot `/proc/cmdline` is read, and
+
+- a name equal to the configured `codename` changes nothing (the log says
+  `the phone says it is a dandelion`);
+- a name the `family` holds is taken: the identity properties
+  (`ro.skyward.port` and the rest), the log's opening line and the terminal's
+  prompt all name that phone, and the card stops showing the build's model,
+  because "Redmi 9A" belongs to another member (the log says `the phone is a
+  dandelion, one of the family blossom serves`);
+- any other name is logged and the image goes on as the configured phone rather
+  than refusing to start.
+
+**Measured on r27 and r28.** With the shipped configuration the log reads
+`the phone says it is a dandelion` and the recovery behaves as r26 did. A
+temporary configuration calling itself `blossom`, with the same family, was
+packed and flashed: the log read `the phone is a dandelion, one of the family
+blossom serves`, `ro.skyward.port` was `dandelion`, and the home card turned
+from "Blossom family" to "dandelion".
+
+**Not verified.** The other four members are not here, and neither are their
+stock recovery images: what is written above is that one image *names* them,
+not that it has been seen running on their hardware. The kernel, init, adbd and
+SELinux policy are still dandelion's stock Android 11 recovery, so whether it
+starts there is a question of hardware, and one upstream OrangeFox image
+covering the whole family is evidence that the family is close enough. To
+settle it, each member's own stock image can be packed with this same
+configuration.

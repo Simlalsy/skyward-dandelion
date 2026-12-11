@@ -8,6 +8,10 @@
 recovery，基于 [kirklin/skyward](https://github.com/kirklin/skyward)——一个从零开始用 Rust 编写的
 recovery。
 
+同一个镜像也面向 **blossom 一族**的其余成员——`angelica`、`angelican`、`angelicain`、`cattail`
+（红米 9C、9C NFC、9 Activ、Poco C3）：它按手机在内核命令行里自报的代号命名自己，页面显示的就是
+当前运行的那一台。目前只在 `dandelion` 上验过，详见 [§45](docs/dandelion.zh-CN.md#45-一个镜像服务-blossom-一族)。
+
 **[下载最新镜像](https://github.com/Simlalsy/skyward-dandelion/releases)** ·
 [移植过程中解决了什么](docs/dandelion.zh-CN.md)
 

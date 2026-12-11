@@ -1195,3 +1195,28 @@ TEE 是答了的（`cmd:48`），所以 §39 修守护进程那一步是成立�
 判断依据是手机自己的报告——`DeviceInfo.slot`，没有槽位的机器这里是空的——所以有槽位的机型一行都不少，没有槽位的机型也不会看到做了也没用的一行。
 
 **r26（2026-12-11）实测：** 高级页只画出 文件管理、终端、修复 SELinux 上下文、文件系统、导出日志，没有「系统更新」；首页与安装页本来就没有那几行，保持不变。
+
+## 45. 一个镜像服务 blossom 一族
+
+红米 9A 不是孤立的机型：同一块板子、同一套动态分区布局上还有几个改名换壳的兄弟，Lineage/crDroid 与 OrangeFox 都把她们编在一棵树里——
+
+- crDroid 的安装包断言接受 `dandelion`、`angelica`、`angelican`、`angelicain`、`cattail` 与家族名 `blossom`；
+- OrangeFox 的 `FOX_TARGET_DEVICES` 正是这几个，而且只发**一个** `recovery.img`。
+
+所以 dandelion 的配置里多了 `family`，镜像按「一个镜像、一族机型」提供：
+
+```toml
+[device]
+codename = "dandelion"
+family = ["dandelion", "angelica", "angelican", "angelicain", "cattail"]
+```
+
+认机的依据不是镜像编译在谁的原厂包上，而是手机自己报的名字：这个平台的内核命令行带 `androidboot.hwname=<代号>`。启动时读 `/proc/cmdline`：
+
+- 与配置的 `codename` 相同 → 什么都不改（日志写 `the phone says it is a dandelion`）；
+- 在 `family` 里 → 把这台的代号改成它，身份属性（`ro.skyward.port` 等）、日志开头的机型、终端提示符都跟着走；卡片上的机型名也换成手机报的名字，因为「Redmi 9A」是另一台的（日志写 `the phone is a dandelion, one of the family blossom serves`）；
+- 不在 `family` 里 → 记一条日志后按配置的机型继续跑，不拒绝启动。
+
+**r27–r28 实测。** 正式配置（`codename = "dandelion"`，家族含自身）刷入后日志为 `the phone says it is a dandelion`，行为与 r26 一致。另用一份临时的「自称 blossom」配置打了镜像：日志为 `the phone is a dandelion, one of the family blossom serves`，`ro.skyward.port` 为 `dandelion`，首页卡片从「Blossom family」变成「dandelion」。
+
+**还没验证的。** 另外四台（angelica、angelican、angelicain、cattail）既没有硬件，也没有它们的原厂 recovery：上面说的是「一个镜像按名字认它们」，不是「已在它们的硬件上跑通」。kernel、init、adbd、SELinux 策略仍来自 dandelion 的原厂 Android 11 recovery，能否启动取决于硬件是否一致（上游一个 OrangeFox 镜像覆盖全族是个旁证）。要在那些机器上确认，最直接的做法是拿各自的原厂镜像按同一份配置重打一遍。
