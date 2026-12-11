@@ -1,0 +1,16 @@
+# Text is stored with LF and checked out with LF on every machine, so a file
+# edited on either one gives the same diff.
+* text=auto eol=lf
+
+# The init scripts under described/ are the bytes the phones shipped with,
+# carriage returns and all; converting them would change what the parser reads.
+crates/skyward-programs/tests/described/** -text
+
+# Fonts, pictures and anything else that is not text are never converted.
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.img binary
+*.zip binary
