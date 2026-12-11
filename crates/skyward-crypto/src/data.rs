@@ -101,7 +101,15 @@ fn open(keys: Option<&KeyMint>, entries: &[Entry]) -> Result<Opened> {
         let holds = skyward_block::probe::filesystem(&reached.device)?;
         let entry = entries.iter().find(|e| holds.as_ref() == Some(&e.filesystem)).unwrap_or(&entries[0]);
         let checked = match entry.extras.iter().any(|e| e == "check") {
-            true => Some(skyward_block::fsck::check(&reached.device, &entry.filesystem)?),
+            true => match skyward_block::fsck::check(&reached.device, &entry.filesystem) {
+                Ok(checked) => Some(checked),
+                // The check that only the installed system's program can run
+                // is not there to run, as where super holds no system yet.
+                // Mounting goes on: a filesystem that needs more than the
+                // kernel's own check refuses to mount by itself.
+                Err(e) if no_tool(&e) => None,
+                Err(e) => return Err(e),
+            },
             false => None,
         };
         std::fs::create_dir_all(MOUNT).with_context(|| format!("make {MOUNT}"))?;
@@ -115,6 +123,13 @@ fn open(keys: Option<&KeyMint>, entries: &[Entry]) -> Result<Opened> {
             Err(r) => Err(e.context(format!("removing {MAPPED} afterwards failed too: {r:#}"))),
         },
     }
+}
+
+/// Whether an error is the program a check runs not being reachable: only
+/// the installed system carries some of them, and a recovery may have no
+/// system to take them from.
+fn no_tool(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<skyward_block::tools::Missing>().is_some())
 }
 
 /// The device the data partition's filesystem is read and written through,
