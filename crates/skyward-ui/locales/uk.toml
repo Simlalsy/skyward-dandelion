@@ -683,6 +683,9 @@ free_of = "Вільно {free} з {total}"
 total_unmounted = "Усього {total} · розділ data не змонтовано"
 
 [decrypt]
+unformatted = "На розділі data немає файлової системи"
+unformatted_note = "Зміна розмірів розділів очищає його початок, тож спершу його треба відформатувати."
+format_data = "Відформатувати розділ data"
 data_partition = "Розшифрувати розділ data"
 reading_lock = "Визначення типу блокування екрана"
 decrypted = "Розділ data розшифровано"

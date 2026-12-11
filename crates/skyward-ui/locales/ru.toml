@@ -683,6 +683,9 @@ free_of = "Свободно {free} из {total}"
 total_unmounted = "Всего {total} · раздел data не смонтирован"
 
 [decrypt]
+unformatted = "На разделе data нет файловой системы"
+unformatted_note = "При изменении размеров разделов его начало очищается, поэтому сначала нужно его отформатировать."
+format_data = "Отформатировать раздел data"
 data_partition = "Расшифровка раздела data"
 reading_lock = "Определение типа блокировки"
 decrypted = "Раздел data расшифрован"

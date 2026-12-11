@@ -2472,7 +2472,15 @@ impl Pages<'_> {
                     self.app.install(skyward_install::Event::Finished(failed), now);
                     self.done_with_request()?;
                 }
-                self.app.data_failed(why);
+                // A partition with no filesystem at all is not a failure to
+                // read one: it is what resizing leaves behind, since the
+                // resize empties the start of what it moves, and it wants
+                // formatting rather than the mount's own words.
+                if data_has_no_filesystem() {
+                    self.app.data_unformatted();
+                } else {
+                    self.app.data_failed(why);
+                }
             }
             decrypt::Ended::Unlocked(Ok(still)) => {
                 self.closed = still;
@@ -3176,4 +3184,27 @@ impl Pages<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the data partition holds no filesystem this recovery knows.
+///
+/// A resize empties the start of the partitions it moves, and that is exactly
+/// where both of the filesystems this phone uses keep their superblock, so
+/// the mount that follows fails with words that say nothing to a reader.
+/// Reading the two magics tells "there is no filesystem here" apart from
+/// "there is one and it would not open".
+fn data_has_no_filesystem() -> bool {
+    use std::os::unix::fs::FileExt;
+
+    let Ok(partition) = std::fs::File::open("/dev/block/by-name/userdata") else {
+        return false;
+    };
+    let mut head = [0u8; 8192];
+    if partition.read_exact_at(&mut head, 0).is_err() {
+        return false;
+    }
+    // f2fs writes its magic a kilobyte in, ext4 its own a kilobyte in.
+    let f2fs = head.get(1024..1028) == Some(&[0x10, 0x20, 0xF5, 0xF2]);
+    let ext4 = head.get(0x438..0x43A) == Some(&[0x53, 0xEF]);
+    !f2fs && !ext4
 }

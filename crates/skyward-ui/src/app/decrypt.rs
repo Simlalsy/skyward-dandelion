@@ -38,6 +38,10 @@ pub enum Data {
     Open,
     /// Not opened, and why.
     Failed(String),
+    /// There is no filesystem on it this recovery knows: what a resize
+    /// leaves behind at the start of what it moves. It wants formatting
+    /// before anything can open it.
+    Unformatted,
     /// Erased whole: nothing opens until the system makes it afresh, as it
     /// next starts.
     Erased,
@@ -72,6 +76,13 @@ impl App {
     /// The data partition did not open, and why.
     pub fn data_failed(&mut self, why: String) {
         self.state.data = Data::Failed(why);
+        self.refresh();
+    }
+
+    /// The data partition holds no filesystem at all: it was emptied at its
+    /// start, which is what a resize does, and it has to be formatted.
+    pub fn data_unformatted(&mut self) {
+        self.state.data = Data::Unformatted;
         self.refresh();
     }
 

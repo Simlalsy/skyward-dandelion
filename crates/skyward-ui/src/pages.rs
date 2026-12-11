@@ -659,6 +659,14 @@ pub fn decrypt(cx: &Ctx) -> Frame {
         ),
         Data::Open => data_status(cx, c, Icon::Folder, l.pick(texts::decrypt::DECRYPTED), Some(l.pick(texts::decrypt::SEE_FILES)), None),
         Data::Failed(why) => data_status(cx, c, Icon::Lock, l.pick(texts::decrypt::FAILED), None, Some(why)),
+        Data::Unformatted => data_status(
+            cx,
+            c,
+            Icon::Wipe,
+            l.pick(texts::decrypt::UNFORMATTED),
+            Some(l.pick(texts::decrypt::UNFORMATTED_NOTE)),
+            None,
+        ),
         Data::Erased => data_status(cx, c, Icon::Wipe, l.pick(texts::data::ERASED), Some(l.pick(texts::decrypt::MADE_ANEW)), None),
     }
 }
@@ -687,6 +695,12 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
         widgets::paragraph(&mut c, t, f, sign_cy + m.dp(88.0) + more, why);
         let again = widgets::button(&mut c, t, f, m.h as f32 * 0.62, l.pick(texts::common::TRY_AGAIN));
         out.push(Hit { rect: again, action: Action::OpenData });
+    }
+    // A partition with no filesystem wants formatting rather than trying
+    // again: the button opens the wipe page, where data is what it clears.
+    if matches!(cx.state.data, Data::Unformatted) {
+        let format = widgets::button(&mut c, t, f, m.h as f32 * 0.62, l.pick(texts::decrypt::FORMAT_DATA));
+        out.push(Hit { rect: format, action: Action::Open(Screen::Wipe) });
     }
     let leave_cy = m.h as f32 - m.dp(64.0);
     let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });
@@ -1963,7 +1977,7 @@ pub fn relabel(cx: &Ctx) -> Frame {
         let note = match s.data {
             Data::Open | Data::Locked { .. } => None,
             Data::Erased => Some(texts::relabel::DATA_ERASED),
-            Data::Closed | Data::Opening | Data::Failed(_) => Some(texts::relabel::OPEN_FIRST),
+            Data::Closed | Data::Opening | Data::Failed(_) | Data::Unformatted => Some(texts::relabel::OPEN_FIRST),
         };
         if let Some(note) = note {
             y = widgets::footnote(&mut c, t, f, y, l.pick(note));

@@ -668,6 +668,9 @@ free_of = "可用存储 {free} / 总存储 {total}"
 total_unmounted = "总存储 {total} · data 分区未挂载"
 
 [decrypt]
+unformatted = "data 分区还没有文件系统"
+unformatted_note = "调整分区大小会清空它的开头，格式化之后才能用。"
+format_data = "格式化 data 分区"
 data_partition = "解密 data 分区"
 reading_lock = "正在读取锁屏方式"
 decrypted = "data 分区已解密"

@@ -673,6 +673,9 @@ free_of = "{free} boş, toplam {total}"
 total_unmounted = "Toplam {total} · data bölümü bağlı değil"
 
 [decrypt]
+unformatted = "data bölümünde dosya sistemi yok"
+unformatted_note = "Bölüm boyutlarını değiştirmek başını boşaltır, bu yüzden kullanmadan önce biçimlendirilmesi gerekir."
+format_data = "data bölümünü biçimlendir"
 data_partition = "data bölümünün şifresini çöz"
 reading_lock = "Ekran kilidi okunuyor"
 decrypted = "data bölümünün şifresi çözüldü"

@@ -673,6 +673,9 @@ free_of = "{free} frei von {total}"
 total_unmounted = "{total} gesamt · data-Partition nicht eingehängt"
 
 [decrypt]
+unformatted = "Die data-Partition hat kein Dateisystem"
+unformatted_note = "Das Ändern der Partitionsgrößen leert ihren Anfang, deshalb muss sie erst formatiert werden."
+format_data = "Die data-Partition formatieren"
 data_partition = "data-Partition entschlüsseln"
 reading_lock = "Displaysperre wird gelesen"
 decrypted = "Die data-Partition ist entschlüsselt"

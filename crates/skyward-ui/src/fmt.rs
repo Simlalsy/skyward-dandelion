@@ -346,7 +346,7 @@ pub fn update_value(l: Lang, s: &Standing) -> &'static str {
 
 pub fn data(l: Lang, d: &Data) -> &'static str {
     l.pick(match d {
-        Data::Closed | Data::Opening | Data::Failed(_) => texts::data::NOT_MOUNTED,
+        Data::Closed | Data::Opening | Data::Failed(_) | Data::Unformatted => texts::data::NOT_MOUNTED,
         Data::Locked { .. } => texts::data::LOCKED,
         Data::Open => texts::data::DECRYPTED,
         Data::Erased => texts::data::WIPED,

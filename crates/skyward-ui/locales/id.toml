@@ -668,6 +668,9 @@ free_of = "{free} kosong dari {total}"
 total_unmounted = "Total {total} · partisi data tidak di-mount"
 
 [decrypt]
+unformatted = "Partisi data belum punya sistem berkas"
+unformatted_note = "Mengubah ukuran partisi mengosongkan awalnya, jadi harus diformat dulu sebelum dipakai."
+format_data = "Format partisi data"
 data_partition = "Dekripsi partisi data"
 reading_lock = "Membaca kunci layar"
 decrypted = "Partisi data sudah didekripsi"

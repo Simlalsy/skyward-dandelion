@@ -683,6 +683,9 @@ free_of = "Wolne {free} z {total}"
 total_unmounted = "Łącznie {total} · partycja data niezamontowana"
 
 [decrypt]
+unformatted = "Partycja data nie ma systemu plików"
+unformatted_note = "Zmiana rozmiarów partycji czyści jej początek, więc trzeba ją najpierw sformatować."
+format_data = "Sformatuj partycję data"
 data_partition = "Odszyfruj partycję data"
 reading_lock = "Odczytywanie blokady ekranu"
 decrypted = "Partycja data jest odszyfrowana"

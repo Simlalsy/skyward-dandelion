@@ -668,6 +668,9 @@ free_of = "空き {free} / 合計 {total}"
 total_unmounted = "合計 {total} · data パーティション未マウント"
 
 [decrypt]
+unformatted = "data パーティションにファイルシステムがありません"
+unformatted_note = "パーティションサイズを変えると先頭が消去されるため、使う前にフォーマットが必要です。"
+format_data = "data パーティションをフォーマット"
 data_partition = "data パーティションを復号"
 reading_lock = "画面ロックの種類を読み取り中"
 decrypted = "data パーティションを復号しました"

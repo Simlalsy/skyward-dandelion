@@ -678,6 +678,9 @@ free_of = "{free} liberi su {total}"
 total_unmounted = "{total} in totale · partizione data non montata"
 
 [decrypt]
+unformatted = "La partizione data non ha un file system"
+unformatted_note = "Ridimensionare le partizioni svuota il suo inizio, quindi va formattata prima di usarla."
+format_data = "Formatta la partizione data"
 data_partition = "Decripta la partizione data"
 reading_lock = "Lettura del blocco schermo"
 decrypted = "La partizione data è decriptata"

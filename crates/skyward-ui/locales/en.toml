@@ -760,6 +760,9 @@ free_of = "{free} free of {total}"
 total_unmounted = "{total} in all · data partition not mounted"
 
 [decrypt]
+unformatted = "The data partition has no file system"
+unformatted_note = "Resizing the partitions empties the start of this one, so it has to be formatted before anything can use it."
+format_data = "Format the data partition"
 data_partition = "Decrypt the data partition"
 reading_lock = "Reading the screen lock"
 decrypted = "The data partition is decrypted"
