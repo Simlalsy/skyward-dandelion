@@ -119,7 +119,6 @@ impl App {
                     let said = match which {
                         Slider::Brightness => texts::toast::BRIGHTNESS_KEYS,
                         Slider::Vibration => texts::toast::VIBRATION_KEYS,
-                        Slider::Super => texts::toast::SUPER_KEYS,
                     };
                     self.say(l.pick(said), now);
                 }

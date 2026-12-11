@@ -3004,6 +3004,7 @@ impl Pages<'_> {
             };
             match choice {
                 SuperChoice::Record => superwork::record_real(&mut report),
+                SuperChoice::Official => superwork::restore_official(&mut report),
                 SuperChoice::Resize => superwork::resize(mib, &mut report),
                 SuperChoice::Restore => superwork::restore(&mut report),
             }

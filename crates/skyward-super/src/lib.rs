@@ -14,6 +14,13 @@ pub const SECTOR: u64 = 512;
 pub const SECTORS_PER_MIB: u64 = 1024 * 1024 / SECTOR;
 /// The least a phone may be left with for user data.
 pub const LEAST_USERDATA: u64 = 8 * 1024 * 1024 * 1024;
+/// The room super had when the phone left the factory, as the stock ROM's
+/// own two records of it say: its `super.img` is a sparse image of
+/// 1,179,648 blocks of 4 KiB, and the scatter file gives the partition
+/// `0x120000000` bytes — both 4,831,838,208, or four and a half gigabytes.
+/// The scatter's `vbmeta` address is this start plus that much room, which
+/// is what makes the two agree rather than nearly agree.
+pub const STOCK_SUPER_BYTES: u64 = 4_831_838_208;
 
 const SIGNATURE: &[u8; 8] = b"EFI PART";
 const NAMES: [&str; 5] = ["super", "vbmeta", "cache", "userdata", "otp"];
@@ -362,6 +369,13 @@ pub fn megabyte(bytes: u64) -> String {
     }
 }
 
+/// A size in gigabytes to two decimals, which is how the super page reads
+/// and takes it: the phone's own "24 GB" is 24 GiB, and a hundredth of it
+/// is about ten megabytes.
+pub fn gigabyte(bytes: u64) -> String {
+    format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
 /// What a resize keeps of the table it replaces, so that it can be put
 /// back: the four pieces of the table, the size super's metadata recorded
 /// then, and vbmeta's bytes, which have to travel back with it.
@@ -693,6 +707,8 @@ pub enum Done {
     Resized { super_bytes: u64, userdata_bytes: u64 },
     /// The table is back to `super_bytes`, `userdata_bytes` for data.
     Restored { super_bytes: u64, userdata_bytes: u64 },
+    /// The table is the one the phone left the factory with.
+    Official { super_bytes: u64, userdata_bytes: u64 },
     /// Nothing was written: super is that size already.
     Unchanged { super_bytes: u64 },
 }
@@ -761,6 +777,9 @@ impl std::fmt::Display for Done {
                 write!(f, "the table is back to {} of super; {} left for data", megabyte(*super_bytes), megabyte(*userdata_bytes))
             }
             Done::Unchanged { super_bytes } => write!(f, "super is {} already", megabyte(*super_bytes)),
+            Done::Official { super_bytes, userdata_bytes } => {
+                write!(f, "the table is the phone's own again: {} of super, {} left for data", megabyte(*super_bytes), megabyte(*userdata_bytes))
+            }
         }
     }
 }

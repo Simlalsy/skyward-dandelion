@@ -1392,20 +1392,38 @@ pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, labels: &[&str]) -> (Canvas, Vec
 /// for the card shows its end, where the cursor is. Returns where the card
 /// ends, and the cursor.
 pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) -> (f32, Caret) {
-    let at = draw_text_field(c, t, f, t.m.margin, top, text, false);
+    field(c, t, f, top, text, None)
+}
+
+/// The text field with its unit shown at its far end, where the reading
+/// ends: the number is typed, the unit is what the field stands for.
+pub fn text_field_with_unit(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str, unit: &str) -> (f32, Caret) {
+    field(c, t, f, top, text, Some(unit))
+}
+
+fn field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str, unit: Option<&str>) -> (f32, Caret) {
+    let at = draw_text_field(c, t, f, t.m.margin, top, text, false, unit);
     let caret = caret_over(at, |art, dx, dy| {
-        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, true);
+        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, true, unit);
     });
     (top + t.m.dp(56.0), caret)
 }
 
 /// Draw the text field's card from `x0`, `top`, with its cursor if
 /// `caret`; returns where the cursor is.
-fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret: bool) -> Rect {
+#[allow(clippy::too_many_arguments)]
+fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret: bool, unit: Option<&str>) -> Rect {
     let m = &t.m;
     let (w, h) = (m.w as f32 - m.margin * 2.0, m.dp(56.0));
     c.fill_round_rect(x0, top, w, h, m.card_radius, t.pal.card);
-    let (x, room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
+    let (x, mut room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
+    // The unit is drawn first, at the far end, so the number has the room
+    // left of it and never runs under it.
+    if let Some(unit) = unit {
+        let uw = c.text_width(&f.value, unit, m.sub_px);
+        c.text_vc(&f.value, unit, x0 + w - m.inner - uw, top + h / 2.0, m.sub_px, t.pal.value, None);
+        room = (x0 + w - m.inner - uw - m.dp(10.0) - x).max(m.dp(24.0));
+    }
     let px = m.row_title_px;
     let mut shown = text;
     while c.text_width(&f.heading, shown, px) > room {
@@ -1957,8 +1975,6 @@ pub enum Caption {
     Sun,
     /// A phone between the lines of its shaking.
     Vibrate,
-    /// A partition growing, and shrinking: two arrows out of a box.
-    Resize,
 }
 
 /// Card with a monochrome icon caption, a slider, and an optional row below.
@@ -1998,13 +2014,6 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
                     c.line(x + a, pair[0], x + b, pair[1], m.dp(1.8), t.pal.mono_icon);
                 }
             }
-        }
-        // A box with an arrow leaving it: the room taken, and given back.
-        Caption::Resize => {
-            c.stroke_round_rect(scx - m.dp(9.5), lcy - m.dp(6.4), m.dp(11.0), m.dp(12.8), m.dp(2.4), m.dp(1.8), t.pal.mono_icon);
-            c.line(scx + m.dp(2.0), lcy, scx + m.dp(9.0), lcy, m.dp(1.8), t.pal.mono_icon);
-            c.line(scx + m.dp(9.0), lcy, scx + m.dp(6.2), lcy - m.dp(2.8), m.dp(1.8), t.pal.mono_icon);
-            c.line(scx + m.dp(9.0), lcy, scx + m.dp(6.2), lcy + m.dp(2.8), m.dp(1.8), t.pal.mono_icon);
         }
     }
     // The caption is set like the account name, in the softer text colour.

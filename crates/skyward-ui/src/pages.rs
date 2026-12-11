@@ -1,9 +1,10 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, SuperChoice, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, SizeUnit, Slider, Source, State, SuperChoice, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     done_text, step_text, why_text,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
+    stock_text,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -139,6 +140,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Relabel => (confirm::FIX, true),
         Confirm::Super => match s.super_choice {
             SuperChoice::Record => (confirm::RECORD, false),
+            SuperChoice::Official => (confirm::RESTORE_TABLE, true),
             SuperChoice::Resize => (confirm::RESIZE, true),
             SuperChoice::Restore => (confirm::RESTORE_TABLE, true),
         },
@@ -2009,18 +2011,18 @@ pub fn relabel(cx: &Ctx) -> Frame {
 
 /// Super: the room the partition has, the room its own metadata records,
 /// and the three ways of putting them right — recording the real size,
-/// which loses nothing; making super the size the slider stands at, which
-/// takes the room from cache and userdata; or putting back the table the
-/// last resize replaced, which takes nothing.
+/// which loses nothing; making super the size the page's two fields hold,
+/// which takes the room from cache and userdata; or putting back the table
+/// the last resize replaced, which takes nothing.
 pub fn super_page(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::page::SUPER_PARTITION);
     if let Some(step) = s.super_progress {
-        widgets::paragraph(&mut c, t, f, top, &step_text(l, step));
-        return Frame::new(t, c, out, title, top);
+        let y = widgets::paragraph(&mut c, t, f, top, &step_text(l, step));
+        return Frame::new(t, fit(c, t, y), out, title, top);
     }
     if let Some(outcome) = &s.super_outcome {
         let said = match outcome {
@@ -2033,7 +2035,7 @@ pub fn super_page(cx: &Ctx) -> Frame {
         };
         let done = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::DONE)).trail(Trail::None)]);
         out.extend(hits(&done.rows, &[Action::Back]));
-        return Frame { back: true, ..Frame::new(t, c, out, title, top) };
+        return Frame { back: true, ..Frame::new(t, fit(c, t, done.bottom), out, title, top) };
     }
     let y = match &s.super_facts {
         None => widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
@@ -2055,16 +2057,17 @@ pub fn super_page(cx: &Ctx) -> Frame {
         }
     };
     // What the page can do besides the size: recording the real size, and
-    // putting back the table a resize replaced. The size itself is the
-    // slider below, and is chosen by dragging it or typing one.
+    // putting back the table a resize replaced. The size itself is the two
+    // fields below, one in each of the units the phone is counted in.
     let mut labels = Vec::new();
     let mut picks = Vec::new();
-    for choice in [SuperChoice::Record, SuperChoice::Restore] {
+    for choice in [SuperChoice::Record, SuperChoice::Official, SuperChoice::Restore] {
         if !s.super_choice_offered(choice) {
             continue;
         }
         let label = match choice {
             SuperChoice::Record => l.pick(texts::super_partition::FIX).to_string(),
+            SuperChoice::Official => l.pick(texts::super_partition::OFFICIAL).to_string(),
             SuperChoice::Restore => l.pick(texts::super_partition::RESTORE).to_string(),
             SuperChoice::Resize => continue,
         };
@@ -2085,23 +2088,18 @@ pub fn super_page(cx: &Ctx) -> Frame {
         out.extend(hits(&list.rows, &picks));
         y = list.bottom;
     }
-    // The size it is to be, on a slider and in words; the slider takes the
-    // choice to a resize as it is dragged.
+    // The size it is to be, in both of the units the phone is counted in:
+    // editing either field is editing the same size.
     if s.super_choice_offered(SuperChoice::Resize) {
-        let facts = s.super_facts.as_ref().and_then(|facts| facts.as_ref().ok());
-        let level = facts.map_or(0.0, |facts| facts.level(s.super_mib_now()));
-        let label = texts::super_partition::resize(l, s.super_size_text());
-        let slider = widgets::slider_card(&mut c, t, f, y + t.m.card_gap, Caption::Resize, &label, level, None);
-        out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Super) });
-        let size = s.super_size_text();
-        let typed = widgets::list(
-            &mut c,
-            t,
-            f,
-            slider.bottom + t.m.card_gap,
-            &[Row::new(l.pick(texts::super_partition::TYPE_SIZE)).trail(Trail::Text(&size))],
-        );
-        out.extend(hits(&typed.rows, &[Action::Open(Screen::SuperSize)]));
+        let gb = s.super_text_of(SizeUnit::Gb);
+        let mb = s.super_text_of(SizeUnit::Mb);
+        let rows = [
+            Row::new(l.pick(texts::super_partition::SIZE_GB)).trail(Trail::Text(&gb)),
+            Row::new(l.pick(texts::super_partition::SIZE_MB)).trail(Trail::Text(&mb)),
+        ];
+        let heading = widgets::section(&mut c, t, f, y, l.pick(texts::super_partition::SIZE_TITLE));
+        let typed = widgets::list(&mut c, t, f, heading, &rows);
+        out.extend(hits(&typed.rows, &[Action::EditSuperSize(SizeUnit::Gb), Action::EditSuperSize(SizeUnit::Mb)]));
         y = typed.bottom;
     }
     let (label, danger) = confirm_label(Confirm::Super, s);
@@ -2114,6 +2112,10 @@ pub fn super_page(cx: &Ctx) -> Frame {
         if facts.behind() {
             notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::FIX_NOTE));
         }
+        if s.super_choice_offered(SuperChoice::Official) {
+            let said = texts::super_partition::official_note(l, stock_text());
+            notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), &said);
+        }
         if s.super_choice_offered(SuperChoice::Resize) {
             notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::RESIZE_NOTE));
         }
@@ -2121,21 +2123,22 @@ pub fn super_page(cx: &Ctx) -> Frame {
             notes = widgets::footnote(&mut c, t, f, notes + t.m.dp(16.0), l.pick(texts::super_partition::RESTORE_NOTE));
         }
     }
-    let _ = notes;
-    Frame::new(t, c, out, title, top)
+    Frame::new(t, fit(c, t, notes), out, title, top)
 }
 
-/// The size super is to be made, typed on the keyboard: whole MiB, between
-/// the room the metadata records and the room userdata can give up.
+/// The size super is to be made, typed on the keyboard in the unit of the
+/// field that was touched: between the room the metadata records and the
+/// room userdata can give up.
 pub fn super_size(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let title = l.pick(texts::super_partition::TYPE_SIZE);
-    let (y, caret) = widgets::text_field(&mut c, t, f, top, &s.super_text);
+    let unit = s.super_unit;
+    let (y, caret) = widgets::text_field_with_unit(&mut c, t, f, top, &s.super_text, unit.token());
     if let Some(Ok(facts)) = &s.super_facts {
-        let note = texts::toast::super_size_range(l, facts.least_mib(), facts.most_mib());
+        let note = texts::toast::super_size_range(l, unit.number(facts.least_mib()), unit.number(facts.most_mib()), unit.token());
         widgets::footnote(&mut c, t, f, y, &note);
     }
     keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);

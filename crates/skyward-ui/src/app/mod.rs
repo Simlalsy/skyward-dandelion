@@ -263,6 +263,9 @@ pub enum Action {
     /// Choose what the super page is to do, which changes what the swipe
     /// under it says.
     PickSuper(SuperChoice),
+    /// Open the size the super page is to make, in the unit of the field
+    /// that was touched, to be typed on the keyboard.
+    EditSuperSize(SizeUnit),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.

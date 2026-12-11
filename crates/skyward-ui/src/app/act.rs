@@ -8,10 +8,6 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
-                // A size page starts from the size the slider stands at.
-                if s == Screen::SuperSize {
-                    self.state.super_text = self.state.super_mib_now().to_string();
-                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -250,6 +246,15 @@ impl App {
             Action::PickSuper(choice) => {
                 self.state.super_choice = choice;
                 self.refresh();
+            }
+            // The size field of one unit, opened to be changed: it starts
+            // from the size the two fields stand for now, as a bare number,
+            // since the unit is what the field was opened for.
+            Action::EditSuperSize(unit) => {
+                self.state.super_unit = unit;
+                self.state.super_text = unit.number(self.state.super_mib_now());
+                self.open(Screen::SuperSize);
+                return self.arrive_at(Screen::SuperSize);
             }
             Action::ChooseFs(choice) => {                let row = self.fs_row().expect("the page of a partition shows one that was read");
                 let action = match choice {
@@ -707,8 +712,8 @@ impl App {
                 // A size the phone cannot hold is turned down here, in the
                 // user's words; one it can becomes the slider's size.
                 Screen::SuperSize => {
-                    let typed = self.state.super_text.trim().to_string();
-                    let Some(mib) = typed.parse::<u32>().ok() else {
+                    let unit = self.state.super_unit;
+                    let Some(mib) = unit.mib_of(&self.state.super_text) else {
                         self.say(l.pick(texts::toast::SUPER_SIZE), now);
                         return Vec::new();
                     };
@@ -717,7 +722,7 @@ impl App {
                         _ => (1, u32::MAX),
                     };
                     if mib < least || mib > most {
-                        let said = texts::toast::super_size_range(l, least, most);
+                        let said = texts::toast::super_size_range(l, unit.number(least), unit.number(most), unit.token());
                         self.say(&said, now);
                         return Vec::new();
                     }

@@ -16,8 +16,8 @@ use std::os::unix::fs::FileExt;
 
 use anyhow::{Context, Result, ensure};
 use skyward_super::{
-    Done, Facts, Kept, LEAST_USERDATA, Refused, SECTOR, Step, Table, Why, bytes_of_mib, kept_length, kept_starts, liblp_recorded,
-    liblp_repointed, plan,
+    Done, Facts, Kept, LEAST_USERDATA, Refused, SECTOR, STOCK_SUPER_BYTES, Step, Table, Why, bytes_of_mib, kept_length, kept_starts,
+    liblp_recorded, liblp_repointed, plan,
 };
 
 /// The disk whose table says where everything is.
@@ -142,35 +142,62 @@ fn unmount_all() {
 /// Making super `mib` megabytes long: what follows it moves, and cache and
 /// userdata are erased.
 pub fn resize(mib: u32, report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
-    let target = bytes_of_mib(mib);
     let disk = OpenOptions::new().read(true).write(true).open(DISK).with_context(|| format!("open {DISK}"))?;
-    let mut table = read_table(&disk)?;
+    let table = read_table(&disk)?;
     let super_entry = table.find("super").ok_or(Refused::MissingPartition("super"))?;
     let head = read_at(&disk, super_entry.first * SECTOR, SUPER_HEAD)?;
     let recorded = liblp_recorded(&head).map_err(Why::Detail)?;
-    let plan = plan(&table, target, recorded.bytes)?;
+    resize_to(&disk, &table, bytes_of_mib(mib), recorded.bytes, report)
+}
+
+/// Putting super back to the room it left the factory with: the same work
+/// as a resize, except that it may be smaller than the room super's
+/// metadata records, since the metadata is written to the new room in the
+/// same pass — nothing is left recorded past the end of the partition.
+pub fn restore_official(report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
+    let disk = OpenOptions::new().read(true).write(true).open(DISK).with_context(|| format!("open {DISK}"))?;
+    let table = read_table(&disk)?;
+    // Nothing bounds the room from below but the table's own arithmetic:
+    // the target is the factory's size, whatever the metadata says now.
+    let done = resize_to(&disk, &table, STOCK_SUPER_BYTES, SECTOR, report)?;
+    Ok(match done {
+        Done::Resized { super_bytes, userdata_bytes } => Done::Official { super_bytes, userdata_bytes },
+        other => other,
+    })
+}
+
+/// The work both of them do: `target` bytes of super, with `floor` the
+/// smallest room the size is allowed to be.
+fn resize_to(disk: &File, table: &Table, target: u64, floor: u64, report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
+    let super_entry = table.find("super").ok_or(Refused::MissingPartition("super"))?;
+    let head = read_at(disk, super_entry.first * SECTOR, SUPER_HEAD)?;
+    let recorded = liblp_recorded(&head).map_err(Why::Detail)?;
+    let plan = plan(table, target, floor)?;
     if plan.super_bytes() == super_entry.bytes() {
         return Ok(Done::Unchanged { super_bytes: plan.super_bytes() });
     }
 
     // What the resize is about to change, kept before it changes: the whole
-    // table, vbmeta's bytes and the size the metadata records now.
+    // table, vbmeta's bytes and the size the metadata records now. The
+    // mounts come off first: a cache still mounted could write its own
+    // blocks over the kept table after it is written.
+    unmount_all();
     let vbmeta_len = usize::try_from(plan.vbmeta_sectors() * SECTOR).context("vbmeta is longer than this phone can hold")?;
-    let vbmeta = read_at(&disk, plan.vbmeta_from * SECTOR, vbmeta_len)?;
+    let vbmeta = read_at(disk, plan.vbmeta_from * SECTOR, vbmeta_len)?;
     let kept = Kept { table: table.clone(), recorded: recorded.bytes, vbmeta };
     report(Step::Keeping);
-    keep(&disk, kept_at_of(&table)?, &kept)?;
+    keep(disk, kept_at_of(table)?, &kept)?;
 
     report(Step::Making { bytes: plan.super_bytes() });
     report(Step::MovingVbmeta);
-    write_at(&disk, plan.vbmeta_first * SECTOR, &kept.vbmeta)?;
+    write_at(disk, plan.vbmeta_first * SECTOR, &kept.vbmeta)?;
 
-    unmount_all();
     report(Step::Erasing);
     let zeros = vec![0u8; 1024 * 1024];
-    write_at(&disk, plan.cache_first * SECTOR, &zeros)?;
-    write_at(&disk, plan.userdata_first * SECTOR, &zeros)?;
+    write_at(disk, plan.cache_first * SECTOR, &zeros)?;
+    write_at(disk, plan.userdata_first * SECTOR, &zeros)?;
 
+    let mut table = table.clone();
     for (name, first, last) in [
         ("super", plan.super_first, plan.super_last),
         ("vbmeta", plan.vbmeta_first, plan.vbmeta_last),
@@ -183,13 +210,13 @@ pub fn resize(mib: u32, report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
     let sealed = table.sealed();
     report(Step::Table);
     for (at, bytes) in [(sealed.entries_at, &sealed.entries), (sealed.primary_at, &sealed.primary)] {
-        write_at(&disk, at * SECTOR, bytes)?;
+        write_at(disk, at * SECTOR, bytes)?;
     }
     for (at, bytes) in [(sealed.backup_entries_at, &sealed.backup_entries), (sealed.backup_at, &sealed.backup)] {
-        write_at(&disk, at * SECTOR, bytes)?;
+        write_at(disk, at * SECTOR, bytes)?;
     }
 
-    let after_table = read_table(&disk)?;
+    let after_table = read_table(disk)?;
     let now = after_table.find("super").context("the table reads back without super")?;
     if now.first != plan.super_first || now.last != plan.super_last {
         return Err(Why::TableNotBack);
@@ -202,12 +229,12 @@ pub fn resize(mib: u32, report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
 
     // The room super now has, written where super keeps it.
     report(Step::Metadata { bytes: target, copies: recorded.copies });
-    let head = read_at(&disk, plan.super_first * SECTOR, SUPER_HEAD)?;
+    let head = read_at(disk, plan.super_first * SECTOR, SUPER_HEAD)?;
     let (_, writes) = liblp_repointed(&head, target).map_err(Why::Detail)?;
     for (at, bytes) in &writes {
-        write_at(&disk, plan.super_first * SECTOR + at, bytes)?;
+        write_at(disk, plan.super_first * SECTOR + at, bytes)?;
     }
-    let after = read_at(&disk, plan.super_first * SECTOR, SUPER_HEAD)?;
+    let after = read_at(disk, plan.super_first * SECTOR, SUPER_HEAD)?;
     let recorded = liblp_recorded(&after).map_err(Why::Detail)?;
     if recorded.bytes != target {
         return Err(Why::MetadataNotBack);
@@ -234,7 +261,7 @@ pub fn restore(report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
     // The table the phone holds must be the one resizing the kept table
     // gives for its size: putting the kept table back is only safe when it
     // is the table this layout came from.
-    let made = plan(&kept.table, super_now.bytes(), kept.recorded)?;
+    let made = plan(&kept.table, super_now.bytes(), SECTOR)?;
     if !made.matches(&current) {
         return Err(Why::OtherTable);
     }
@@ -266,7 +293,7 @@ pub fn restore(report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
 
     // Both the table and the metadata read back as the kept ones.
     let after = read_table(&disk)?;
-    let back = plan(&kept.table, super_then.bytes(), kept.recorded)?;
+    let back = plan(&kept.table, super_then.bytes(), SECTOR)?;
     if !back.matches(&after) {
         return Err(Why::TableNotBack);
     }

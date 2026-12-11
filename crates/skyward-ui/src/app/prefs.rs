@@ -11,8 +11,6 @@ pub enum Slider {
     Brightness,
     /// How strongly the motor taps.
     Vibration,
-    /// How long super is to be made, on the super page.
-    Super,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,10 +377,6 @@ impl App {
         match which {
             Slider::Brightness => self.state.brightness,
             Slider::Vibration => self.state.vibration,
-            Slider::Super => match &self.state.super_facts {
-                Some(Ok(facts)) => facts.level(self.state.super_mib_now()),
-                _ => 0.0,
-            },
         }
     }
 
@@ -390,27 +384,11 @@ impl App {
     /// its floor, and draw the slider at `track` on the page again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
         let value = match which {
-            Slider::Brightness => {
-                self.state.brightness = level.clamp(MIN_BRIGHTNESS, 1.0);
-                self.state.brightness
-            }
-            Slider::Vibration => {
-                self.state.vibration = level.clamp(0.0, 1.0);
-                self.state.vibration
-            }
-            // Dragging a size is asking for that size: the choice follows
-            // the slider.
-            Slider::Super => {
-                let Some(Ok(facts)) = &self.state.super_facts else {
-                    return;
-                };
-                let mib = facts.mib_at(level);
-                let value = facts.level(mib);
-                self.state.super_mib = mib;
-                self.state.super_choice = SuperChoice::Resize;
-                value
-            }
+            Slider::Brightness => &mut self.state.brightness,
+            Slider::Vibration => &mut self.state.vibration,
         };
+        *value = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
+        let value = *value;
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
             widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, value);
