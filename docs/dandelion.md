@@ -317,6 +317,8 @@ The footer correctly shows 「仅显示 super 中的分区，挂载后均为只�
 - The remaining suspect: the banded rendering path `app/draw.rs::draw_ahead` → `draw_rows`/`draw_cols` → `pages::render(screen, &cx)` with `band: Some(Band{rows, cols})`, then `canvas.replace(&part)` merges the result. If band rendering does not translate the text to the band origin (or `replace` merges by union rather than overwriting), you get "the same text at y and at y+band offset" — which is exactly the "offset varies per row" behaviour.
 - **Next step (bisect)**: temporarily make `draw_ahead` `return false` (disable band pre-rendering) and see whether the first frame is clean. If it is, the banded path is confirmed; otherwise check whether `pages::render` is called twice.
 
+**Resolved, in §36.** The banded path was not the culprit: `a_page_drawn_a_band_at_a_time_is_the_page_drawn_whole` now renders every page of the shell twice in the test suite, once whole and once a band at a time, and asserts the two are the same bytes. The doubling was the panel reading rows out of the page `present` was replacing at the same moment.
+
 ## 17. After formatting data: the open logic for unencrypted partitions (verified on hardware)
 
 After the user confirmed it is a test device with no important data, they ran 「清除数据 → 全部数据」(Wipe data → All data) (`data` + `cache` wiped, `metadata` failed).
@@ -1192,3 +1194,43 @@ hex under `SKYWARD.xattr.<hex name>`; everything else stays
 record it cannot read stops that header's records instead of the whole restore,
 so a backup made before this fix still restores, without the attributes it
 cannot name.
+
+## 36. The tearing was the page the panel was reading, written at the same time
+
+Swiping tore the screen: above some line the rows were of the new frame, below
+it of the previous one, and while a page moved the same glyphs showed twice a
+few pixels apart. The banded renderer had been the suspect (§16). It is not:
+`a_page_drawn_a_band_at_a_time_is_the_page_drawn_whole` renders every page of
+the shell twice, once whole and once a band at a time, and asserts the two are
+the same bytes.
+
+The legacy framebuffer path was at fault. `FbSurface::present` painted the
+frame into the memory the panel was scanning out of and then panned to offset
+0. mtkfb offers three screens of it — `virtual_size` reads `736x4800` for a
+720x1600 panel — and reading a frame out takes a scanline's time per row, so
+the beam ran through rows while `present` was replacing them.
+
+A frame is now painted into the page the panel is not showing, and panned on
+afterwards:
+
+- `pages = min(yres_virtual / yres, what the mapping holds)`, so a driver
+  reporting more virtual height than it mapped cannot take the painter past the
+  end of the mapping;
+- `present` paints page `(shown + 1) % pages` and sets `yoffset = page * yres`;
+- with one page nothing changes from before.
+
+The row copy moved out of `present` into `paint_frame`, which the tests drive:
+rows land on the pitch the panel reads, the padding past a row's width is left
+alone, a page is written without touching its neighbours, and a panel ordering
+red above blue still gets the two swapped.
+
+### Measured on the phone (2026-12-10, image r16)
+
+- `fb.log` records `pages=3` for this panel (`yvirt=4800` over `yres=1600`).
+- `/sys/class/graphics/fb0/pan` answers `0,0`, then `0,1600`, then `0,3200` as
+  frames are drawn, so the panel is never shown the page being written.
+- r15 and r16 draw the same page the same way: of 1,600 rows, only rows 36–63 —
+  the clock's digits — differ between the two images, so the fix changed *when*
+  a page reaches the panel, not what is drawn.
+- With the fix, swiping no longer tears, and a frame grabbed after a swipe holds
+  one copy of each glyph.

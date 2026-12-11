@@ -40,10 +40,17 @@ jobs:
       - name: Hold the tag against the workspace's version
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::the tag is $GITHUB_REF_NAME, and the workspace builds version $version"
-            exit 1
-          fi
+          # This fork tags its builds with more than the version: the Redmi 9A
+          # port of 0.5.2 goes out as v0.5.2-dandelion-r6, so the version is the
+          # start of the tag rather than all of it. A tag naming another version
+          # is still refused.
+          case "$GITHUB_REF_NAME" in
+            "v$version" | "v$version"-*) ;;
+            *)
+              echo "::error::the tag is $GITHUB_REF_NAME, and the workspace builds version $version"
+              exit 1
+              ;;
+          esac
 
   check:
     name: Lint and test

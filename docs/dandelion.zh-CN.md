@@ -316,6 +316,8 @@ $adb shell cat /skyward/run/recovery.log   # 诊断日志
 - 剩下的怀疑对象：分带渲染路径 `app/draw.rs::draw_ahead` → `draw_rows`/`draw_cols` → `pages::render(screen, &cx)` 带 `band: Some(Band{rows, cols})`，画完 `canvas.replace(&part)` 合并。若 band 的渲染没有把文字平移到 band 原点（或 `replace` 按并集而非覆盖合并），就会出现"同一段文字在 y 与 y+band偏移 两处"——正好解释"偏移量随行变化"。
 - **下一步（二分）**：临时让 `draw_ahead` 直接 `return false`（禁用分带预绘），看首帧是否干净。若干净即锁定分带路径；否则再查 `pages::render` 是否被调用两次。
 
+**已在 §36 解决。** 分带路径不是原因：`a_page_drawn_a_band_at_a_time_is_the_page_drawn_whole` 现在会在测试里把每个页面画两遍——一次整页、一次逐带——并断言两者字节相同。真正的重复来自面板在 `present` 替换行的同时把这些行读了出去。
+
 ## 17. 格式化 data 之后：未加密分区的打开逻辑（已实机验证）
 
 用户确认是测试机、无重要数据后执行了「清除数据 → 全部数据」（`data` + `cache` 清除，`metadata` 失败）。
@@ -1025,3 +1027,24 @@ responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `Stor
 扩展头为每个条目记录属性，其中两个——`security.sehash` 与 `user.inode_code_cache`——保存的是任意字节，可能包含换行。pax 记录以换行结尾：按原样写入时记录被拆成两段，tar 读取器判定 `malformed pax extension`，恢复在写完系统镜像后就停下了。那个归档里有 5 条这样的记录：`app-asec`、`app-ephemeral`、`crdroid_updates` 和两个 `code_cache` 条目。
 
 现在含换行的值（以及含换行或 `=` 的名字）以十六进制写在 `SKYWARD.xattr.<hex 名字>` 下；其余仍是 `SCHILY.xattr.<名字>`，GNU tar 照旧可读。读取器两种都认，且读不出的记录只让该条目的属性到此为止、不再中止整个恢复——所以修复前做出的备份仍然能恢复，只是缺了它认不出的属性。
+
+## 36. 撕裂来自「面板正在读的那一页同时在被写」
+
+滑动时屏幕会撕开：某一行之上是新的一帧、之下还是上一帧，页面移动时同一段文字会出现在相隔几个像素的两处。此前一直怀疑分带渲染（§16），但它不是原因：`a_page_drawn_a_band_at_a_time_is_the_page_drawn_whole` 会把每个页面整页画一遍、再逐带画一遍，断言两者字节相同。
+
+问题在传统 framebuffer 这条路径上。`FbSurface::present` 把一整帧画进面板正在扫描输出的那块内存，然后 pan 到偏移 0。mtkfb 给的虚拟高度是三屏（720×1600 的面板，`virtual_size` 报 `736x4800`），而读出一帧每行要一个扫描行的时间，于是扫描线穿过这些行的时候，`present` 正在把它们替换掉。
+
+现在一帧画进面板没有显示的那一页，画完再 pan 过去：
+
+- `pages = min(yres_virtual / yres, 映射实际能装下的页数)`，这样驱动报的虚拟高度大于它映射的内存时，绘制也不会越过映射末尾；
+- `present` 画第 `(shown + 1) % pages` 页，并把 `yoffset` 设为 `page * yres`；
+- 只有一页时行为与从前完全一致。
+
+行拷贝从 `present` 里抽出来成为 `paint_frame`，由单测驱动：行落在面板读取的 pitch 上、每行宽度之后的填充保持原样、写一页不会碰到相邻页、面板要求红蓝互换时仍然互换。
+
+**实机实测（2026-12-10，镜像 r16）**
+
+- `fb.log` 记录这块面板 `pages=3`（`yvirt=4800` 对 `yres=1600`）。
+- 出帧时 `/sys/class/graphics/fb0/pan` 依次回答 `0,0`、`0,1600`、`0,3200`，面板不会再被指向正在写的那一页。
+- r15 与 r16 画同一页的结果一致：1600 行里只有第 36–63 行（时钟数字）不同，说明这次改动换的是「什么时候把哪一页交给面板」，不是「画了什么」。
+- 修复后滑动不再撕裂，滑动之后抓到的整帧里每个字形只有一份。

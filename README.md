@@ -20,6 +20,7 @@ recovery itself is built on the phone's stock Android 11 image.
 | What | How it was verified |
 |---|---|
 | Touch screen, tap-to-wake, Chinese UI | 15 languages; touch read from `/dev/input/event2` |
+| Scrolling without tearing | frames are drawn into a framebuffer page the panel is not showing and panned on afterwards; `fb0/pan` cycles 0,0 → 0,1600 → 0,3200 (r16) |
 | Decrypting `/data` | `/data` opens as f2fs on a cold boot, once `binderfs` is mounted |
 | File transfer over MTP | 2 MiB written and read back with a matching SHA-256 |
 | Deleting over MTP | `DeleteObject` answered `0x2001`; the object and its file went |
@@ -48,7 +49,6 @@ project's work; its features are documented in
 - **Sideload needs a swipe.** `adb sideload` of a zip with an install script stops at the phone's
   confirmation page; the computer prints nothing more until the slider is dragged, after which the
   script runs to `Ran { wipe_cache: false }`.
-- **Text ghosting.** Text is still drawn twice on screen (see §16 of the engineering record).
 - **Not exercised.** OTG drives and microSD cards (no hardware at hand).
 
 ## Attribution and licence
