@@ -155,6 +155,14 @@ mode = 0o660
 paths = ["/dev/teei_fp"]
 
 
+# The room super had when the phone left the factory: four and a half
+# gigabytes on this 128 GB build, as the stock super.img's sparse header and
+# the scatter file's 0x120000000 both say. Putting the factory sizes back
+# makes super this size again, so a build the phone maker lays out
+# differently gives its own figure here rather than trusting this one.
+[super]
+stock = 4831838208
+
 # The table the recovery falls back on where the phone's own is out of
 # reach, as while super holds nothing yet and no /vendor is there to keep
 # it: the data partition read as the plain filesystem it is after a wipe.

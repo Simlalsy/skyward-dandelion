@@ -471,6 +471,9 @@ fn main() -> Result<()> {
         #[cfg(target_os = "android")]
         Cmd::Ui { config, font, mono, unlock, dump } => {
             let cfg = DeviceConfig::load(&config)?;
+            if let Some(super_partition) = &cfg.super_partition {
+                skyward_super::set_stock(super_partition.stock);
+            }
             let start = if unlock { skyward_ui::app::Screen::Decrypt } else { skyward_ui::app::Screen::Home };
             // The programs the recovery service started for the phone's
             // keys are read from the partitions again, as it read them;
@@ -962,6 +965,12 @@ fn recovery() -> Result<()> {
         // The phone answers to its own name before anything is written down
         // under it: one image can serve a family of members.
         claim::claim(&mut cfg)?;
+        // The room the phone came with, for putting the factory sizes back:
+        // a build the phone maker laid out differently says its own here,
+        // and the page reads it as it draws.
+        if let Some(super_partition) = &cfg.super_partition {
+            skyward_super::set_stock(super_partition.stock);
+        }
         skyward_sys::kmsg(&format!(
             "{} {} by {} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,

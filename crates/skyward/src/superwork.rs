@@ -16,7 +16,7 @@ use std::os::unix::fs::FileExt;
 
 use anyhow::{Context, Result, ensure};
 use skyward_super::{
-    Done, Facts, Kept, LEAST_USERDATA, Refused, SECTOR, STOCK_SUPER_BYTES, Step, Table, Why, bytes_of_mib, kept_length, kept_starts,
+    Done, Facts, Kept, LEAST_USERDATA, Refused, SECTOR, Step, Table, Why, bytes_of_mib, kept_length, kept_starts,
     liblp_recorded, liblp_repointed, plan,
 };
 
@@ -159,7 +159,7 @@ pub fn restore_official(report: &mut dyn FnMut(Step)) -> Result<Done, Why> {
     let table = read_table(&disk)?;
     // Nothing bounds the room from below but the table's own arithmetic:
     // the target is the factory's size, whatever the metadata says now.
-    let done = resize_to(&disk, &table, STOCK_SUPER_BYTES, SECTOR, report)?;
+    let done = resize_to(&disk, &table, skyward_super::stock(), SECTOR, report)?;
     Ok(match done {
         Done::Resized { super_bytes, userdata_bytes } => Done::Official { super_bytes, userdata_bytes },
         other => other,

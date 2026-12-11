@@ -10,7 +10,7 @@
 use super::{App, State};
 use crate::texts;
 pub use skyward_super::{Done, Step, Why};
-use skyward_super::{LEAST_USERDATA, Refused, STOCK_SUPER_BYTES, gigabyte};
+use skyward_super::{LEAST_USERDATA, Refused, gigabyte, stock};
 
 /// The room `super` has, the room its own metadata records, the room
 /// userdata has, and whether a table is kept on the phone to go back to.
@@ -142,7 +142,7 @@ impl State {
             SuperChoice::Record => facts.behind(),
             // Restoring the stock sizes is only worth offering when super is
             // not already the room the phone came with.
-            SuperChoice::Official => facts.real != STOCK_SUPER_BYTES,
+            SuperChoice::Official => facts.real != stock(),
             SuperChoice::Resize => facts.can_resize(),
             SuperChoice::Restore => facts.kept,
         }
@@ -162,7 +162,7 @@ impl State {
 
 /// The room super had when the phone left the factory, as the page writes it.
 pub fn stock_text() -> String {
-    gigabyte(STOCK_SUPER_BYTES)
+    gigabyte(stock())
 }
 
 /// The two ways the page writes one size: in gigabytes, as the phone's own

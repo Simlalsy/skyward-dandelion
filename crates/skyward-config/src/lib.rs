@@ -103,6 +103,22 @@ pub struct DeviceConfig {
     /// The stock build the recovery is made on.
     #[serde(default)]
     pub stock: Option<Stock>,
+    /// The room `super` had when the phone left the factory, on builds that
+    /// lay the partitions out differently from the one this recovery was
+    /// measured on.
+    #[serde(default, rename = "super")]
+    pub super_partition: Option<SuperPartition>,
+}
+
+/// The room `super` had when the phone left the factory. The build this
+/// recovery was measured on came with four and a half gigabytes; the phone
+/// maker lays the partitions out again for other storage sizes, so a build
+/// that does gives its own room here. What it is for: putting the factory
+/// sizes back, whose super size is this and nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct SuperPartition {
+    /// The room, in bytes, as the stock scatter file gives it.
+    pub stock: u64,
 }
 
 /// The filesystems the recovery needs a table for even when the phone's own
@@ -635,6 +651,13 @@ impl DeviceConfig {
             ensure!(
                 fields.len() >= 4 && fields[1].starts_with('/'),
                 "[table] lines: {line:?} is not a line of the phone's own table"
+            );
+        }
+        if let Some(super_partition) = &cfg.super_partition {
+            let stock = super_partition.stock;
+            ensure!(
+                stock >= 512 * 1024 * 1024 && stock % 4096 == 0,
+                "[super] stock: {stock} bytes is not a room a super partition can have"
             );
         }
         for log in &cfg.wipe.logs {
@@ -1322,5 +1345,22 @@ mod tests {
         assert!(!report.uses(Path::new("/vendor")));
         let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         assert!(nezha.services[0].uses(Path::new("/vendor")), "its shell and its libraries are the vendor partition's");
+    }
+
+    #[test]
+    fn the_room_super_had_at_the_factory_is_the_builds_own_to_say() {
+        let dandelion = DeviceConfig::parse(include_str!("../../../devices/dandelion.toml")).unwrap();
+        assert_eq!(
+            dandelion.super_partition.map(|super_partition| super_partition.stock),
+            Some(4_831_838_208),
+            "the 128 GB build came with four and a half gigabytes"
+        );
+        let base = "[device]\ncodename = \"x\"\n";
+        assert_eq!(DeviceConfig::parse(base).unwrap().super_partition, None, "a build may keep the room this recovery was measured on");
+        let with = |stock: u64| DeviceConfig::parse(&format!("{base}[super]\nstock = {stock}\n"));
+        assert_eq!(with(4_831_838_208).unwrap().super_partition.unwrap().stock, 4_831_838_208);
+        for bad in [0, 4096, 536_870_912 + 1] {
+            assert!(with(bad).is_err(), "{bad} bytes is not a room super is made");
+        }
     }
 }

@@ -10,6 +10,8 @@
 //! Everything here works on bytes, so the arithmetic and the checksums are
 //! tested on a computer; what reads and writes the disk is on the phone.
 
+use std::sync::OnceLock;
+
 pub const SECTOR: u64 = 512;
 pub const SECTORS_PER_MIB: u64 = 1024 * 1024 / SECTOR;
 /// The least a phone may be left with for user data.
@@ -20,7 +22,30 @@ pub const LEAST_USERDATA: u64 = 8 * 1024 * 1024 * 1024;
 /// `0x120000000` bytes — both 4,831,838,208, or four and a half gigabytes.
 /// The scatter's `vbmeta` address is this start plus that much room, which
 /// is what makes the two agree rather than nearly agree.
+///
+/// This is the value for the 128 GB build of the family, the one it was
+/// measured on. The phone maker lays the partitions out again for other
+/// storage sizes, so a build that does gives its own figure in the device
+/// configuration's `[super] stock`, which `set_stock` takes before the
+/// page is drawn.
 pub const STOCK_SUPER_BYTES: u64 = 4_831_838_208;
+
+/// The factory room the device's configuration gave, where it gave one.
+static STOCK: OnceLock<u64> = OnceLock::new();
+
+/// Sets the room super had when the phone left the factory, as the device's
+/// own configuration gives it: only the build the recovery was measured on
+/// has its factory size known without being told.
+pub fn set_stock(bytes: u64) {
+    let _ = STOCK.set(bytes);
+}
+
+/// The room super had when the phone left the factory: what the device's
+/// configuration gives, or what the build this recovery was written for
+/// came with.
+pub fn stock() -> u64 {
+    STOCK.get().copied().unwrap_or(STOCK_SUPER_BYTES)
+}
 
 const SIGNATURE: &[u8; 8] = b"EFI PART";
 const NAMES: [&str; 5] = ["super", "vbmeta", "cache", "userdata", "otp"];
