@@ -1236,3 +1236,35 @@ red above blue still gets the two swapped.
   a page reaches the panel, not what is drawn.
 - With the fix, swiping no longer tears, and a frame grabbed after a swipe holds
   one copy of each glyph.
+
+## 37. The pages can be looked at without a phone
+
+`cargo run --release -p skyward-preview -- out --device dandelion` draws every
+page of the shell at the panel's size into `out/`, and the Build workflow does
+it on every push — in Chinese and in English — uploading the pictures as the
+artifact `pages`. A change to what a page says, or to how a row fits, can then
+be looked at on the computer: a 720-wide panel wraps a line where a 1080-wide
+one does not, and the pages go through the same drawing code the phone runs.
+
+What the pictures are not: they are long screenshots, so the page title the app
+inks over the content is left out, and the phone's own readings — memory,
+storage, patch level — are the ones `ported()` in the preview gives a phone
+that is not the preview's own.
+
+## 38. What the MTP log does not say, and the 4 GiB the protocol cannot carry
+
+The line the daemon writes for every reply gave its parameters and the reason a
+transfer failed, but not the bytes of data the reply carried. `0x9801`
+(GetObjectPropsSupported) answers with the list of properties an object has, so
+in the log it read like an empty answer. The line now says how many bytes went
+with it — `-> 0x2001 with 0 params, 212 bytes of data` — and
+`a_reply_carries_data_the_log_can_count` holds the count and the dataset
+together. Nothing about the answer itself changed.
+
+The sizes MTP carries are 32 bits, so an object of 4 GiB or more cannot be named
+by its size. Windows sends `0xFFFFFFFF` to mean "this big or bigger"; the daemon
+keeps the real size in 64 bits, clamps the reply's field to `u32::MAX` where the
+protocol has one (`dataset.rs`, `responder.rs`), and reads a transfer that runs
+to a short packet as unbounded (`kernel.rs`). A partial transfer's length is a
+32-bit parameter, so the count of bytes sent fits it by construction. What the
+protocol does not allow is telling a computer the size of such a file.

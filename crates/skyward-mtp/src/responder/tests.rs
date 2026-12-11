@@ -292,6 +292,18 @@ fn property_lists_go_as_deep_as_the_stock_system_s() {
 }
 
 #[test]
+fn a_reply_carries_data_the_log_can_count() {
+    // The log line used to give only the reply's parameters, so an answer that
+    // came with a dataset read the same as one that came with nothing: the
+    // properties an object has looked like an empty answer.
+    let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
+    let reply = r.answer(&cmd(op::GET_OBJECT_PROPS_SUPPORTED, &[u32::from(format::UNDEFINED)]), None);
+    assert_eq!(reply.code, response::OK);
+    assert_eq!(reply.data_len(), 4 + 2 * OBJECT_PROPERTIES.len() as u64, "a count, then a code for each property");
+    assert_eq!(reply.data_len(), dataset(&reply).len() as u64, "and that is what goes to the computer");
+}
+
+#[test]
 fn property_descriptions_say_what_can_be_set() {
     let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
     let name = dataset(r.answer(&cmd(op::GET_OBJECT_PROP_DESC, &[u32::from(prop::OBJECT_FILE_NAME), 0]), None));
