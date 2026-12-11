@@ -165,6 +165,9 @@ impl Reply {
     /// How many bytes go to the computer with this reply: a dataset, or the
     /// part of a file a transfer names. The log says it, since a reply that
     /// carries data and one that carries nothing read the same otherwise.
+    /// Only the service's log line and its test ask for it, and neither is
+    /// built everywhere the library is.
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn data_len(&self) -> u64 {
         match &self.data {
             None => 0,
