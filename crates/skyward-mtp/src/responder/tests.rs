@@ -299,8 +299,10 @@ fn a_reply_carries_data_the_log_can_count() {
     let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
     let reply = r.answer(&cmd(op::GET_OBJECT_PROPS_SUPPORTED, &[u32::from(format::UNDEFINED)]), None);
     assert_eq!(reply.code, response::OK);
-    assert_eq!(reply.data_len(), 4 + 2 * OBJECT_PROPERTIES.len() as u64, "a count, then a code for each property");
-    assert_eq!(reply.data_len(), dataset(&reply).len() as u64, "and that is what goes to the computer");
+    let counted = reply.data_len();
+    let sent = dataset(reply);
+    assert_eq!(counted, 4 + 2 * OBJECT_PROPERTIES.len() as u64, "a count, then a code for each property");
+    assert_eq!(counted, sent.len() as u64, "and that is what goes to the computer");
 }
 
 #[test]
