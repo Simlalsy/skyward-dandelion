@@ -69,6 +69,11 @@ pub struct DeviceConfig {
     /// libraries it needs.
     #[serde(default)]
     pub logd: Option<Logd>,
+    /// Where what logd holds is kept across reboots, on phones whose recovery
+    /// should keep a log without the `logcatd` service Android's own system
+    /// runs.
+    #[serde(default)]
+    pub logs: Option<Logs>,
     /// Libraries of the phone's own partitions that the recovery's own
     /// library folder lacks, put there before the programs that use the
     /// phone's keys start.
@@ -286,6 +291,22 @@ pub const RECOVERY_LIBRARIES: &str = "/system/lib64";
 
 fn the_recovery_libraries() -> String {
     RECOVERY_LIBRARIES.to_string()
+}
+
+/// Where what logd holds is kept when the recovery ends and the phone starts
+/// again: logd holds its entries in memory, and Android's own system keeps a
+/// copy on disk through a `logcatd` service this ramdisk does not carry. The
+/// recovery keeps one itself, on a partition it can write before anything is
+/// decrypted — the cache partition, where Android's own recovery keeps its
+/// log for the same reason.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Logs {
+    /// The partition the folder is on, by the name the phone's own table
+    /// gives it. It is mounted before the log is written.
+    pub partition: String,
+    /// The folder the log is kept in: `log` holds this run's entries and
+    /// `last_log` the run before, as Android's own recovery names them.
+    pub folder: String,
 }
 
 /// Libraries of the phone's own partitions to put beside the recovery's
@@ -648,6 +669,20 @@ impl DeviceConfig {
                 ensure!(from_the_top(path) && plain && path.file_name().is_some(), "[logd] stand_ins: {from} is not an absolute path to a file");
             }
         }
+        if let Some(logs) = &cfg.logs {
+            let partition = &logs.partition;
+            ensure!(
+                !partition.is_empty() && !partition.contains('/') && partition != "." && partition != "..",
+                "[logs] partition: {partition} is not a partition's name"
+            );
+            let folder = Path::new(&logs.folder);
+            let plain = folder.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+            ensure!(
+                from_the_top(folder) && plain && folder.file_name().is_some(),
+                "[logs] folder: {} is not an absolute path to a folder",
+                logs.folder
+            );
+        }
         if let Some(libraries) = &cfg.libraries {
             for library in &libraries.paths {
                 let path = Path::new(library);
@@ -822,6 +857,32 @@ mod tests {
             logd.stand_ins,
             [("libaed.so".to_string(), "/vendor/lib/libaedv.so".to_string())].into_iter().collect::<BTreeMap<_, _>>()
         );
+    }
+
+    #[test]
+    fn dandelion_keeps_what_its_logd_holds_on_its_cache_partition() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/dandelion.toml")).unwrap();
+        let logs = cfg.logs.expect("the Redmi 9A's recovery keeps a log across reboots");
+        assert_eq!(logs.partition, "cache", "writable before anything is decrypted");
+        assert_eq!(logs.folder, "/cache/recovery", "where Android's own recovery keeps its log too");
+        let nezha = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
+        assert_eq!(nezha.logs, None, "a phone not given a log keeps none");
+    }
+
+    #[test]
+    fn what_the_log_is_kept_in_and_on_is_named_plainly() {
+        let with = |partition: &str, folder: &str| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[logs]\npartition = \"{partition}\"\nfolder = \"{folder}\"\n"
+            ))
+        };
+        assert!(with("cache", "/cache/recovery").is_ok());
+        for bad in ["", "cache/recovery", ".", ".."] {
+            assert!(with(bad, "/cache/recovery").is_err(), "{bad} is not a partition's name");
+        }
+        for bad in ["cache/recovery", "/", "/cache/../recovery", ""] {
+            assert!(with("cache", bad).is_err(), "{bad} is refused");
+        }
     }
 
     #[test]

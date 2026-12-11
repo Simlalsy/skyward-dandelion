@@ -52,6 +52,17 @@ libraries = ["/mnt/system/system/lib/libsysutils.so", "/mnt/system/system/lib/li
 [logd.stand_ins]
 "libaed.so" = "/vendor/lib/libaedv.so"
 
+# What logd holds is kept in a file here, so that the next boot can still say
+# what this one logged. logd keeps its entries in memory, and the `logcatd`
+# service Android's own system writes them to disk with is not in this
+# ramdisk; the recovery writes the file itself. It goes on cache, which is
+# writable before anything is decrypted, and is where Android's own recovery
+# keeps its log for the same reason. `log` holds this run's entries and
+# `last_log` the run before it.
+[logs]
+partition = "cache"
+folder = "/cache/recovery"
+
 # The directory the hardware services of the older kind register with. The
 # phone's own init starts it as part of the system it boots; nothing starts it
 # in a recovery, and the beanpod keymaster has nowhere to register without it.

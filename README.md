@@ -29,7 +29,7 @@ recovery itself is built on the phone's stock Android 11 image.
 | Backup and restore | boot, dtbo and the vbmeta images backed up with checksums; a restore wrote back vbmeta_system, vbmeta_vendor, recovery, nvram, nvdata, nvcfg, protect1, protect2 and persist — `backup restored, all but []`; a 7.3 GiB backup (system, vendor, product, odm, system_ext, data, internal storage) restored the same way |
 | Mounting, file manager | system, vendor, product, odm and system_ext mounted from the Mount page; `/sdcard` once `/data` is decrypted |
 | ADB | root shell while the recovery runs |
-| Program logs | from r21 the recovery's `logd` runs: a 53-byte probe frame was taken, its hold grew by the entry's 42 bytes, and the dump read it back — 397 entries were held, the oldest from boot |
+| Program logs | from r23 `logd` runs, the phone's own programs can write to it (`logdw` is 0222), and what it holds is written to `/cache/recovery/log` — turned over to `last_log` when the next boot starts: a program running as uid 1000 wrote a line that was still there after a reboot |
 | Who built it | About page: built by Simlalsy, original Skyward by kirklin |
 
 The installer, the module loader, dual boot and the rest of the recovery are the upstream
@@ -54,11 +54,11 @@ project's work; its features are documented in
 - **Keys stay with the process that opened them.** A file under `/data` read from `adb shell`
   fails with `Required key not available`: the keys are let in for the process that opened the
   partition, and the recovery's own file manager and MTP server are that process.
-- **The log is memory only.** From r21 `logd` runs — on the installed system's 32-bit libraries, kept in
-  `/skyward/lib32`, with the vendor's `libaedv.so` standing in for the `libaed.so` it names — but there
-  is no `logcat` in this ramdisk: reading it back means the `logdr` and `logd` sockets by hand
-  ([§41](docs/dandelion.md#41-logd-runs-a-folder-of-its-own-and-the-frame-a-writer-sends)). Nothing
-  writes it to a file, so a reboot takes it.
+- **The log is the user-space one.** `/cache/recovery/log` holds what `logd` took since the boot and
+  `last_log` the run before it ([§42](docs/dandelion.md#42-the-log-survives-the-reboot-what-logd-holds-written-down)).
+  The kernel buffer is not in it — logd's kernel buffer reads empty here, and the recovery keeps its
+  own kernel-log lines in `/skyward/run/recovery.log` — and an enforcing build would still need SELinux
+  to let the phone's programs write.
 
 ## Attribution and licence
 

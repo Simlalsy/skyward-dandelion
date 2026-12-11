@@ -27,6 +27,10 @@ mod haptics;
 mod input;
 #[cfg(target_os = "android")]
 mod keys;
+// Built everywhere so that what it reads and writes into a line can be
+// tested on the computer; what mounts and follows logd runs on the phone.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod logfile;
 #[cfg(target_os = "android")]
 mod merge;
 #[cfg(target_os = "android")]
@@ -560,6 +564,18 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     {
         skyward_sys::kmsg(&format!("logd not started, and kept off: {e:#}"))?;
     }
+    // What logd holds is in memory, and this ramdisk has no `logcatd` to
+    // write it to disk: the recovery keeps a copy itself, on the partition
+    // the device configuration names, so the next boot can still say what
+    // this one logged.
+    #[cfg(target_os = "android")]
+    {
+        if let Some(logs) = &cfg.logs
+            && let Err(e) = logfile::keep(logs)
+        {
+            skyward_sys::kmsg(&format!("no log kept in {}: {e:#}", logs.folder))?;
+        }
+    }
     let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
     // The drivers ask for their firmware by name, and the kernel looks only
     // in folders of its own unless told to pass on what it does not find
@@ -698,6 +714,26 @@ fn running(named: &str) -> bool {
     })
 }
 
+/// The modes the stock rules give logd's sockets, set on the sockets
+/// themselves: this recovery's init cannot resolve the `logd` account those
+/// rules name, so it leaves them root's alone, and the phone's own programs —
+/// which log as system — cannot write to `/dev/socket/logdw` at all. What
+/// they logged would be lost before logd ever heard it.
+#[cfg(target_os = "android")]
+fn relax_logd_sockets() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // logd is the control socket and logdr the one entries are read back
+    // from: 0666, as the stock rules give them. logdw is where programs
+    // write: 0222, write-only, so no program can take what another wrote.
+    for (name, mode) in [("logd", 0o666), ("logdr", 0o666), ("logdw", 0o222)] {
+        let at = Path::new("/dev/socket").join(name);
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode))
+            .with_context(|| format!("give {} the mode the stock rules ask for", at.display()))?;
+    }
+    Ok(())
+}
+
 /// Give the recovery's own logd the libraries of the installed system it
 /// loads, in the folder it is told to search first, and start it at once
 /// rather than on init's next try, so that it keeps what the phone's own
@@ -741,6 +777,13 @@ fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
                 // whether what they log goes anywhere; nothing in this
                 // recovery does, so it is said here.
                 skyward_sys::set_prop("logd.ready", "true")?;
+                // The stock logd.rc gives its sockets to the `logd` account,
+                // which this recovery's init cannot resolve, so they were
+                // made root's alone and write-only for no one: the phone's
+                // own programs, which log as system, cannot write, and what
+                // they say would be lost before logd ever hears it. The same
+                // modes the stock rules ask for are set here instead.
+                relax_logd_sockets()?;
                 return skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()));
             }
         }

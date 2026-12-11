@@ -1142,4 +1142,24 @@ TEE 是答了的（`cmd:48`），所以 §39 修守护进程那一步是成立�
 
 读取用两个不同种类的 socket。`logdr` 是包 socket，收一行文本——`dumpAndClose lids=0` 取现有的、`stream lids=0` 跟着看，可加 ` tail=`、` start=`、` pid=` 收窄——每条条目回一个包。控制 socket `logd` 是流 socket，收文本（`getLogSize 0`、`getLogSizeUsed 0`、`clear 0`），**只答一次且不关闭**：读到对端挂断为止的客户端会永远等下去，探针的第一版就是这么卡住的。探针在移植工作目录的 `logwrite.c` 与 `logread.c`。
 
-**仍然成立的那条。** 缓冲只在内存里。这里的 `logd` 没有可写的文件——那要 `logcatd`，这个 ramdisk 没有——所以一重启日志就没了；手机上也没有 `logcat`，读回来就是上面两个 socket。
+**仍然成立的那条。** 缓冲只在内存里。这里的 `logd` 没有可写的文件——那要 `logcatd`，这个 ramdisk 没有——所以一重启日志就没了；手机上也没有 `logcat`，读回来就是上面两个 socket。§42 给了它一个可写的文件。
+
+## 42. 日志活过重启：把 logd 手里的东西写下来
+
+§41 把 logd 跑起来了，但条目只在内存里，一重启就没了。Android 自己的系统靠一个 `logcatd` 服务把副本写进磁盘，这个 ramdisk 没有；现在由 recovery 自己写。
+
+**文件。** 设备配置的 `[logs]` 给出分区与目录——dandelion 写的是 `cache` 和 `/cache/recovery`，Android 原厂 recovery 把日志放这里也是同一个原因：cache 在解密之前就能写。recovery 按手机自己的表挂上这个分区（`fstab::mount`），把上一轮留下的翻成 `last_log`，然后起一个线程，照 liblog 读端的方式向 logd 要条目：先用 `dumpAndClose lids=0,3,4` 取开机以来已有的，再用 `stream lids=0,3,4` 跟着看新来的。每条变成一行——时间、写入者、优先级、tag、正文——文件涨到 4 MiB 翻成 `last_log`。时间是 UTC，与 recovery 从 RTC 设的时钟一致。
+
+**写端 socket 只归 root。** r21 上 logd 起来了，可手机自己程序的行仍然不在它的缓冲里：原厂 `logd.rc` 把 `logdw` 按 0222 给 `logd` 账户，而这个 recovery 的 init 解析不到 `logd` 账户，于是三个 socket 全落成 `0700 root:root`——以 `system` 身份运行的程序一个都写不进来，它们记的东西在 logd 听到之前就丢了。现在 recovery 在 logd 起来之后把 socket 设回原厂要的权限：`logdw` 0222，`logdr`/`logd` 0666。
+
+**r23（2026-12-11）实测：**
+
+    /dev/block/mmcblk0p40 on /cache type ext4 (rw,...)
+    s-w--w--w- /dev/socket/logdw     srw-rw-rw- /dev/socket/logdr  logd
+
+- 第一次开机的文件里就是开机本身：auditd、init、charger 与 recovery 自己的行，296 条。
+- 一个降到 uid 1000 的程序写了 `skyward-as: from a system account 20261211T2012`，一秒后这行就在文件里：现在不只是 root，手机自己的程序也能记。
+- keymaster 自己的线程也在里面——pid 362 的 `[mTEE]: UUID=…`。
+- 重启之后那一轮变成 `last_log`（58,133 字节，那行 uid 1000 还在），新的 `log` 从新开机的条目开始（49,385 字节，其中 24 条来自 `hwservicemanager`）：日志活过了重启。
+
+**它不做的。** 内核缓冲不在文件里：这里 logd 的内核缓冲读出来是空的，而 recovery 自己的内核日志行本来就留在 `/skyward/run/recovery.log`。event 与 statistics 缓冲存的是二进制记录，不包括。SELinux 在 enforcing 构建里仍然决定谁能写；这个 recovery 跑在 permissive。

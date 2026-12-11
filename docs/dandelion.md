@@ -1458,4 +1458,50 @@ port's working folder.
 **What is still true.** The buffer is memory. `logd` here has no file to write
 to — it would need `logcatd`, which this ramdisk does not carry — so a reboot
 takes the log with it, and there is no `logcat` on the phone to read it back:
-the two sockets above are the whole reader.
+the two sockets above are the whole reader. §42 gives it a file to write to.
+
+## 42. The log survives the reboot: what logd holds, written down
+
+§41 left `logd` running with its entries in memory, and a reboot took them.
+Android's own system writes a copy to disk through a `logcatd` service this
+ramdisk does not carry; the recovery now writes one itself.
+
+**The file.** `[logs]` in the device configuration names a partition and a
+folder — dandelion's says `cache` and `/cache/recovery`, where Android's own
+recovery keeps its log for the same reason: cache is writable before anything
+is decrypted. The recovery mounts the partition from the phone's own table,
+turns what the run before left over to `last_log`, and starts a thread that
+asks logd for its entries the way liblog's reader does: `dumpAndClose
+lids=0,3,4` for what it holds from boot, then `stream lids=0,3,4` for what
+comes after. Each entry becomes one line — time, writer, priority, tag, text —
+and the file turns over to `last_log` at 4 MiB. The times are UTC, as the clock
+the recovery sets from the RTC is.
+
+**The write socket was root's alone.** `logd` came up on r21, and the phone's
+own programs were still missing from its buffers: the stock `logd.rc` gives
+`logdw` mode 0222 to the `logd` account, which this recovery's init cannot
+resolve, so it made the three sockets `0700 root:root` — and a program running
+as `system` could not write to any of them at all. What the phone's programs
+logged was lost before logd ever heard it. The recovery now sets on the sockets
+the modes the stock rules ask for: `logdw` 0222, `logdr` and `logd` 0666.
+
+**On r23 (2026-12-11):**
+
+    /dev/block/mmcblk0p40 on /cache type ext4 (rw,...)
+    s-w--w--w- /dev/socket/logdw     srw-rw-rw- /dev/socket/logdr  logd
+
+- The first boot's file held the boot itself: auditd, init, charger and the
+  recovery's own lines, 296 of them.
+- A program dropped to uid 1000 wrote `skyward-as: from a system account
+  20261211T2012`, and the line was in the file a second later: the phone's
+  programs can log now, not only root's.
+- The keymaster's own threads are in it too — `[mTEE]: UUID=…` from pid 362.
+- A reboot turned that run into `last_log` — 58,133 bytes, the uid-1000 line
+  still in it — and started a fresh `log` with the new boot's entries (49,385
+  bytes, 24 of them from `hwservicemanager`): the log survives the reboot.
+
+**What it does not do.** The kernel buffer is not in the file: logd's kernel
+buffer reads empty here, and the recovery's own kernel-log lines are already
+kept in `/skyward/run/recovery.log`. The event and statistics buffers hold
+binary records and are left out. SELinux still decides who may write in an
+enforcing build; this recovery runs permissive.
