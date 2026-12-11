@@ -9,7 +9,7 @@ Skyward 面向 **Redmi 9A / 9A Sport（dandelion，MediaTek MT6765，A-only，72
 
 从 https://github.com/kirklin/skyward 分叉（GPL-3.0）。所有改动都沿用同一许可证。
 
-> 状态：**移植完成，功能逐项实机验证通过，解密也在其中**。显示（fbdev 后端）、触摸（含触摸唤醒）、TEE/keymaster/gatekeeper（TWRP Android 11 库集 + 真实 linker64）、super 挂载、`/metadata`（`md_udc`）、BCB（`misc→para`）、备份/恢复、卡刷、格式化、中文 UI 全部在 Redmi 9A 上跑通。解密方面：查明了 `keymaster_key_blob` 的 `pKMblob` 只是 keystore2 `km_compat` 打的 8 字节标记（不是容器），代码已按「剥掉标记 + 带标记兜底」实现，重新加密过的 `/data` 随后做到，整条链路已在实机上打通（§23、§24）。
+> 状态：**移植完成，功能逐项实机验证通过，解密也在其中**。显示（fbdev 后端）、触摸（含触摸唤醒）、TEE/keymaster/gatekeeper（TWRP Android 11 库集 + 真实 linker64）、super 挂载、`/metadata`（`md_udc`）、BCB（`misc→para`）、备份/恢复、卡刷、格式化、中文 UI 全部在 Redmi 9A 上跑通。解密方面：查明了 `keymaster_key_blob` 的 `pKMblob` 只是 keystore2 `km_compat` 打的 8 字节标记（不是容器），代码已按「剥掉标记 + 带标记兜底」实现，重新加密过的 `/data` 随后做到，整条链路已在实机上打通（§23、§24）。2026-12-11 之后构建的镜像里 keymaster 起不来（§39），所以那次验证属于 r15；要在这之后的新镜像上解密，得先把这个服务重新弄好。
 > 目标范围：**B 完整移植含解密**。本文档保留全部已查明的技术事实，续作时无需重新调研。
 
 ## 1. 已达成（可启动 + root adb）
@@ -1050,6 +1050,11 @@ responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `Stor
 - r15 与 r16 画同一页的结果一致：1600 行里只有第 36–63 行（时钟数字）不同，说明这次改动换的是「什么时候把哪一页交给面板」，不是「画了什么」。
 - 修复后滑动不再撕裂，滑动之后抓到的整帧里每个字形只有一份。
 
+### r17 上再测（2026-12-11）
+
+- 息屏时 `pan` 是 `0,0`，点一下唤醒后变成 `0,1600`：唤醒后的第一帧画进下一页，而不是画进面板刚点亮时显示的那一页。
+- 滑动时 `pan` 依次为 `0,0`、`0,1600`、`0,3200`；从帧缓冲里读出的、滑动中途的那一帧，从上边到下边属于同一个滚动位置。
+
 ## 37. 不用手机也能看页面
 
 `cargo run --release -p skyward-preview -- out --device dandelion` 会把界面每一页按面板尺寸画进 `out/`；Build 工作流每次推送都会这么做——中文与英文各一套——并把图作为 `pages` 产物上传。这样，改了一句话、改了一行的高度，都能先在电脑上看：720 宽的面板与 1080 宽的面板断行位置不同，而这些页面走的是手机上同一套绘制代码。
@@ -1061,3 +1066,13 @@ responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `Stor
 守护进程为每个应答写的那一行会给出参数和失败原因，却不给随应答一起发出的数据字节数。`0x9801`（GetObjectPropsSupported）的回答是「对象有哪些属性」的列表，于是在日志里读起来像一句空回答。现在这一行会写明带了多少字节——`-> 0x2001 with 0 params, 212 bytes of data`——并由 `a_reply_carries_data_the_log_can_count` 把字节数与数据本身钉在一起。回答的内容本身没有变。
 
 MTP 的大小字段是 32 位，所以 4 GiB 及以上的对象没法用大小来表述。Windows 发 `0xFFFFFFFF` 表示「这么大或更大」；守护进程把真实大小保留在 64 位里，在协议只给一个字段的地方把应答钳到 `u32::MAX`（`dataset.rs`、`responder.rs`），把跑到短包为止的传输当作无界读取（`kernel.rs`）。分块传输的长度本身是 32 位参数，所以「已发送字节数」按构造就不会溢出。协议唯一不允许的，是把这种文件的大小告诉电脑。
+
+## 39. 密钥服务：守护进程起来了，keymaster 仍然 abort
+
+2026-12-11 这天，挡在「加密的 data 能挂上」前面的有两处故障，修好了一处。
+
+**TEE 守护进程根本加载不了。** `teei_daemon` 每秒以状态 1 退出一次——看这一眼的时间里就重启了 1600 次——手动运行才拿到日志里看不到的原因：`linker: CANNOT LINK EXECUTABLE "/vendor/bin/teei_daemon": library "liblog.so" not found`。它的配置只给了 vendor 的库目录，而 `liblog` 属于已安装系统。`devices/dandelion.toml` 现在在 vendor 之后搜索 `/mnt/system/system/lib64`；用这次改动构建的镜像（r18）上，守护进程能起来并一直活着。
+
+**换成 keymaster 在 abort。** TEE 起来之后，手机自己 init 启动的 keymaster——`/vendor/bin/hw/android.hardware.keymaster@4.0-service.beanpod`——改为每秒以 `signal: 6 (SIGABRT)` 结束一次；手动跑它只会打出 `libc: Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)`。abort 携带的那条消息走 logd，而这个 recovery 从来没把 logd 拉起来（`logd not started, and kept off: logd.ready is None after 5000 ms`），所以原因丢了。在这个服务注册成功之前，解密页没有 keymaster 可问。
+
+**关于 `/dev` 的一点记录。** 有一次开机后帧缓冲、输入设备和 TEE 节点全都不见了：`/dev` 里只剩七个条目，而 `/proc/self/mountinfo` 显示在它上面又叠了一个 tmpfs（id 40 盖在 init 的 id 15 上），把第一层的内容全遮住。把这两层卸掉，112 个条目回来了。本仓库里没有任何地方会挂载 `/dev`——`skyward-system-init` 会，但它只作为「某个系统的第一个程序」运行，当时并没有在跑——而之后两次开机各观察了 228 秒都完好，所以究竟是谁挂的还不清楚。但这件事值得弄清楚：同样的挂载会把它之后启动的每个程序都挡在设备节点之外。
