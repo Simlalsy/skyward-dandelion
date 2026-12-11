@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn an_update_waiting_in_the_slot_merges_with_a_swipe_and_shows_how_far_it_has_come() {
-        let (f, i) = (fonts(), info());
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::A), ..info() });
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.set_update(Standing::Waiting);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate], "the page reads where the update stands");
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn the_home_pages_word_on_a_waiting_update_opens_its_page() {
-        let (f, mut i) = (fonts(), info());
+        let (f, mut i) = (fonts(), DeviceInfo { slot: Some(Slot::A), ..info() });
         i.snapshot = SnapshotState::Snapshotted;
         let mut app = App::new(Screen::Home, W, H, PPD);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate]);
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_stopped_second_system_says_why_on_its_page_and_from_the_home_card() {
-        let (f, i) = (fonts(), info());
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::A), ..info() });
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.dual_boot = true;
         app.system_stopped("no partition userdata showed within 15s".into());

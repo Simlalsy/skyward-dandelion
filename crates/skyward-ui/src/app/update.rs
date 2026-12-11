@@ -106,7 +106,9 @@ mod tests {
     #[test]
     fn the_update_page_asks_for_the_newest_system_and_downloads_its_full_package_to_install() {
         let f = fonts();
-        let i = DeviceInfo { os_version: Some("OS3.0.308.0.WMACNXM".into()), ..info() };
+        // An update merges into the other slot: the page is a phone with
+        // slots that has one to take.
+        let i = DeviceInfo { slot: Some(skyward_vab::Slot::A), os_version: Some("OS3.0.308.0.WMACNXM".into()), ..info() };
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.state.update_server = true;
         app.state.wlan = Some(Wlan::default());
@@ -147,7 +149,7 @@ mod tests {
 
     #[test]
     fn the_update_page_asks_the_server_as_it_opens_once_a_network_is_joined() {
-        let (f, i) = (fonts(), info());
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(skyward_vab::Slot::A), ..info() });
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.state.wlan = Some(connected("Skyward"));
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate], "a phone whose server is not known asks nothing");
