@@ -700,7 +700,7 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
     // again: the button opens the wipe page, where data is what it clears.
     if matches!(cx.state.data, Data::Unformatted) {
         let format = widgets::button(&mut c, t, f, m.h as f32 * 0.62, l.pick(texts::decrypt::FORMAT_DATA));
-        out.push(Hit { rect: format, action: Action::Open(Screen::Wipe) });
+        out.push(Hit { rect: format, action: Action::FormatData });
     }
     let leave_cy = m.h as f32 - m.dp(64.0);
     let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });

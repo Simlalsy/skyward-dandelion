@@ -2621,6 +2621,22 @@ impl Pages<'_> {
             Effect::Dismiss => self.done_with_request()?,
             Effect::FactoryReset => self.reset_asked(now)?,
             Effect::Wipe(chosen) => self.wipe(chosen, now)?,
+            // The data partition made afresh as f2fs, and nothing else: a
+            // partition with no filesystem is what a resize leaves, and the
+            // cache the wipe page would clear is mounted here.
+            Effect::FormatData => {
+                self.erase_leaves = false;
+                match wipe::remake_data("f2fs") {
+                    Ok(remake) => {
+                        self.app.erase_started(false, false, remake.steps().into_iter().map(part).collect());
+                        self.eraser = Some(Eraser::start(move |tell| remake.carry_out(tell))?);
+                    }
+                    Err(stop) => {
+                        self.app.erase_started(false, false, Vec::new());
+                        self.eraser = Some(Eraser::stopped(stop)?);
+                    }
+                }
+            }
             Effect::Install => self.installer.as_ref().context("no installer holds an update")?.install(),
             Effect::StartShell(folder) => self.start_shell(&folder, now)?,
             // A shell that will not take keys is the page's to report; the

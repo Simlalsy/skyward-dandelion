@@ -7,6 +7,10 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
+            // A partition with no filesystem is made afresh as f2fs: the
+            // same reset the filesystem page asks for, which is the one path
+            // that does not wait for the system to build it.
+            Action::FormatData => return vec![Effect::FormatData],
             Action::Open(s) => {
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a

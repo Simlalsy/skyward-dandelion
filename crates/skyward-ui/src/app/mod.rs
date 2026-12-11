@@ -260,6 +260,9 @@ pub enum Action {
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
     MountToggle(usize),
+    /// Make the data partition afresh as f2fs, for a partition that holds
+    /// no filesystem at all: what a resize leaves behind.
+    FormatData,
     /// Choose what the super page is to do, which changes what the swipe
     /// under it says.
     PickSuper(SuperChoice),
@@ -512,6 +515,9 @@ pub enum Effect {
     /// reset does, telling how it goes with [`App::erase_at`],
     /// [`App::erase_progress`] and [`App::erase_ended`].
     Wipe(Vec<Wipe>),
+    /// Make the data partition afresh as f2fs, alone: for a partition that
+    /// holds no filesystem at all, which is what a resize leaves behind.
+    FormatData,
     /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start

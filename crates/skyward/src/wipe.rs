@@ -248,6 +248,40 @@ impl Plan {
     }
 }
 
+/// The data partition made afresh as one filesystem, and nothing else.
+///
+/// A factory reset is the only other way to it, and that one also remakes
+/// the cache partition — which this recovery keeps its own log in, so it
+/// cannot be unmounted and the reset stops there. A partition with no
+/// filesystem at all, which is what a resize leaves behind, needs only this.
+pub struct Remake {
+    data: Entry,
+    filesystem: String,
+}
+
+/// The data partition, to be made afresh as `filesystem`.
+pub fn remake_data(filesystem: &str) -> Result<Remake, Stop> {
+    let data = first(DATA).map_err(|e| Stop::Failed(Step::Data, e))?;
+    Ok(Remake { data, filesystem: filesystem.to_string() })
+}
+
+impl Remake {
+    /// The parts, in the order they are erased: the data partition alone.
+    pub fn steps(&self) -> Vec<Step> {
+        vec![Step::Data]
+    }
+
+    /// Make it afresh, telling `tell` as that begins.
+    pub fn carry_out(self, tell: &mut dyn FnMut(Event)) -> Result<(), Stop> {
+        tell(Event::At(Step::Data));
+        release_data().map_err(failed(Step::Data))?;
+        let device = fstab::device(&self.data).map_err(failed(Step::Data))?;
+        erase::make(Path::new(&device), &self.filesystem, &self.data.extras, casefolds(&self.data))
+            .map_err(failed(Step::Data))?;
+        Ok(())
+    }
+}
+
 /// Parts erased on their own: what the data partition holds, each part as
 /// the wipe page names it, and the cache partition.
 pub struct Parts {
