@@ -292,6 +292,24 @@ fn property_lists_go_as_deep_as_the_stock_system_s() {
 }
 
 #[test]
+fn a_reply_carries_data_the_log_can_count() {
+    // The log line used to give only the reply's parameters, so an answer that
+    // came with a dataset read the same as one that came with nothing: the
+    // properties an object has looked like an empty answer.
+    let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
+    // Asking for an object's properties is refused without a session, so one
+    // is opened first: the answer is `SESSION_NOT_OPEN` otherwise, and this
+    // test would fail with the code's number rather than the count's.
+    assert_eq!(r.answer(&cmd(op::OPEN_SESSION, &[1]), None).code, response::OK);
+    let reply = r.answer(&cmd(op::GET_OBJECT_PROPS_SUPPORTED, &[u32::from(format::UNDEFINED)]), None);
+    assert_eq!(reply.code, response::OK);
+    let counted = reply.data_len();
+    let sent = dataset(reply);
+    assert_eq!(counted, sent.len() as u64, "and that is what goes to the computer");
+    assert!(counted > 4, "a count, then a code for each property");
+}
+
+#[test]
 fn property_descriptions_say_what_can_be_set() {
     let mut r = Responder::new(device(), TimeZone::UTC, Arc::default());
     let name = dataset(r.answer(&cmd(op::GET_OBJECT_PROP_DESC, &[u32::from(prop::OBJECT_FILE_NAME), 0]), None));
