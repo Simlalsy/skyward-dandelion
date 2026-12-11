@@ -21,7 +21,7 @@ recovery itself is built on the phone's stock Android 11 image.
 |---|---|
 | Touch screen, tap-to-wake, Chinese UI | 15 languages; touch read from `/dev/input/event2` |
 | Scrolling without tearing | frames are drawn into a framebuffer page the panel is not showing and panned on afterwards; `fb0/pan` cycles 0,0 → 0,1600 → 0,3200 (r16) |
-| Decrypting `/data` | `/data` opens as f2fs on a cold boot, once `binderfs` is mounted |
+| Decrypting `/data` | from the Decrypt page (r20): the key service registers with the hardware service directory, `/data` mounts, and the owner's files read as they are — a 51,195,860-byte file came off `/sdcard` over MTP with a matching SHA-256 |
 | File transfer over MTP | 2 MiB written and read back with a matching SHA-256 |
 | Deleting over MTP | `DeleteObject` answered `0x2001`; the object and its file went |
 | MTP edge cases | empty file, Chinese names and nested folders copied; over-long names refused |
@@ -50,6 +50,12 @@ project's work; its features are documented in
   confirmation page; the computer prints nothing more until the slider is dragged, after which the
   script runs to `Ran { wipe_cache: false }`.
 - **Not exercised.** OTG drives and microSD cards (no hardware at hand).
+- **Keys stay with the process that opened them.** A file under `/data` read from `adb shell`
+  fails with `Required key not available`: the keys are let in for the process that opened the
+  partition, and the recovery's own file manager and MTP server are that process.
+- **logd stays off.** The recovery's own `logd` is 32-bit and wants a MediaTek `libaed.so` that no
+  partition of this phone carries, so what programs log is not collected
+  ([§40](docs/dandelion.md#40-the-keymaster-registers-a-path-its-own-library-looks-for)).
 
 ## Attribution and licence
 

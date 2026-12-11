@@ -377,6 +377,13 @@ pub struct Service {
     /// Directories for LD_LIBRARY_PATH, searched in order.
     #[serde(default)]
     pub libraries: Vec<String>,
+    /// Paths where the program has to be found besides its own, each given
+    /// as a link to it before it starts. A phone's own library asks whether
+    /// a program of a name is at the recovery's own paths before it uses
+    /// the service that program registers with, and takes the service as
+    /// unsupported where no program of that name is there.
+    #[serde(default)]
+    pub also_at: Vec<String>,
     /// The program runs once, to its end, as a service of init's marked
     /// oneshot does: it is not started again, the programs after it start
     /// once it has ended, and it has to end well.
@@ -567,6 +574,15 @@ impl DeviceConfig {
             for name in &s.capabilities {
                 ensure!(capability(name).is_some(), "[[service]] {}: {name} is not a capability init knows", s.path);
             }
+            for path in &s.also_at {
+                let at = Path::new(path);
+                let plain = at.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+                ensure!(
+                    from_the_top(at) && plain && at.file_name().is_some() && at != Path::new(&s.path),
+                    "[[service]] {}: {path} is not another absolute path to the program",
+                    s.path
+                );
+            }
         }
         for folder in &cfg.backup.data_skipped {
             let path = Path::new(folder);
@@ -728,6 +744,31 @@ mod tests {
         for bad in ["vendor/lib64/hw/libqtigatekeeper.so", "/", "/vendor/../lib64/x.so", ""] {
             assert!(with(bad).is_err(), "{bad} is refused");
         }
+    }
+
+    #[test]
+    fn a_path_a_program_is_also_found_at_is_another_absolute_path() {
+        let with = |path: &str| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[[service]]\npath = \"/mnt/system_ext/bin/hwservicemanager\"\nalso_at = [\"{path}\"]\n"
+            ))
+        };
+        assert!(with("/system/bin/hwservicemanager").is_ok());
+        for bad in ["system/bin/hwservicemanager", "/", "/system/../bin/hwservicemanager", "", "/mnt/system_ext/bin/hwservicemanager"] {
+            assert!(with(bad).is_err(), "{bad} is refused");
+        }
+        assert_eq!(with("/system/bin/hwservicemanager").unwrap().services[0].also_at, ["/system/bin/hwservicemanager"]);
+    }
+
+    #[test]
+    fn dandelion_makes_its_directory_found_where_the_phones_own_library_looks() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/dandelion.toml")).unwrap();
+        let directory = cfg.services.iter().find(|s| s.path.ends_with("/hwservicemanager")).expect("the directory the keymaster registers with");
+        assert_eq!(
+            directory.also_at,
+            ["/system/bin/hwservicemanager"],
+            "the phone's libhidlbase looks for the program at the recovery's own paths, and takes the device as unsupported where none holds it"
+        );
     }
 
     #[test]

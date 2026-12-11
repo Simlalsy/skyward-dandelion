@@ -63,6 +63,7 @@ pub fn start(programs: &[Started], libraries: Option<&Path>) -> Result<()> {
     let known = accounts();
     for program in programs {
         let (s, who, given) = readied(program, libraries, &known)?;
+        link_where_asked(&s)?;
         if s.oneshot {
             let status = to_its_end(&s, &who, &given)?;
             ensure!(status.success(), "{} {} ended: {status}", s.path, s.args.join(" "));
@@ -94,6 +95,7 @@ pub fn start(programs: &[Started], libraries: Option<&Path>) -> Result<()> {
 /// [`start`] runs one, finding its libraries in the folders it names.
 pub fn once(program: &Started) -> Result<ExitStatus> {
     let (s, who, given) = readied(program, None, &accounts())?;
+    link_where_asked(&s)?;
     to_its_end(&s, &who, &given)
 }
 
@@ -157,6 +159,36 @@ fn bring_within_reach(s: &Service) -> Result<()> {
     }
     for name in &beyond.nowhere {
         skyward_sys::kmsg(&format!("{} asks for {name}, which none of its folders has", s.path))?;
+    }
+    Ok(())
+}
+
+/// Put the program where the configuration says it has to be found besides
+/// its own path, each as a link to it, before it starts. A phone's own
+/// library asks whether a program of a name is at the recovery's own paths
+/// before it uses the service that program registers with, and takes the
+/// service as unsupported where no program of that name is there: on this
+/// phone the hardware service directory, and the key service that registers
+/// with it, have no other way of finding one another in a recovery. A path
+/// that holds something other than such a link is left alone and said so.
+fn link_where_asked(s: &Service) -> Result<()> {
+    use std::os::unix::fs::symlink;
+    for path in &s.also_at {
+        let at = Path::new(path);
+        let to = Path::new(&s.path);
+        match std::fs::symlink_metadata(at) {
+            Ok(made) if made.file_type().is_symlink() => {
+                if std::fs::read_link(at).is_ok_and(|pointed| pointed == to) {
+                    continue;
+                }
+                std::fs::remove_file(at).with_context(|| format!("remove the link at {path}"))?;
+            }
+            Ok(_) => bail!("{path} holds something that is not a link, and {} has to be found there", s.path),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("look at {path}")),
+        }
+        symlink(to, at).with_context(|| format!("link {path} to {}", s.path))?;
+        skyward_sys::kmsg(&format!("{} is also at {path}", s.path))?;
     }
     Ok(())
 }

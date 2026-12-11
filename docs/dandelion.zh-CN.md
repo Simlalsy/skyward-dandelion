@@ -1067,7 +1067,7 @@ responder 在存储变化时保留会话而不关闭它：`offer()` 先发 `Stor
 
 MTP 的大小字段是 32 位，所以 4 GiB 及以上的对象没法用大小来表述。Windows 发 `0xFFFFFFFF` 表示「这么大或更大」；守护进程把真实大小保留在 64 位里，在协议只给一个字段的地方把应答钳到 `u32::MAX`（`dataset.rs`、`responder.rs`），把跑到短包为止的传输当作无界读取（`kernel.rs`）。分块传输的长度本身是 32 位参数，所以「已发送字节数」按构造就不会溢出。协议唯一不允许的，是把这种文件的大小告诉电脑。
 
-## 39. 密钥服务：守护进程起来了，keymaster 仍然 abort
+## 39. 密钥服务：挡在加密 data 前面的两处故障
 
 2026-12-11 这天，挡在「加密的 data 能挂上」前面的有两处故障，修好了一处。
 
@@ -1076,3 +1076,31 @@ MTP 的大小字段是 32 位，所以 4 GiB 及以上的对象没法用大小�
 **换成 keymaster 在 abort。** TEE 起来之后，手机自己 init 启动的 keymaster——`/vendor/bin/hw/android.hardware.keymaster@4.0-service.beanpod`——改为每秒以 `signal: 6 (SIGABRT)` 结束一次；手动跑它只会打出 `libc: Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)`。abort 携带的那条消息走 logd，而这个 recovery 从来没把 logd 拉起来（`logd not started, and kept off: logd.ready is None after 5000 ms`），所以原因丢了。在这个服务注册成功之前，解密页没有 keymaster 可问。
 
 **关于 `/dev` 的一点记录。** 有一次开机后帧缓冲、输入设备和 TEE 节点全都不见了：`/dev` 里只剩七个条目，而 `/proc/self/mountinfo` 显示在它上面又叠了一个 tmpfs（id 40 盖在 init 的 id 15 上），把第一层的内容全遮住。把这两层卸掉，112 个条目回来了。本仓库里没有任何地方会挂载 `/dev`——`skyward-system-init` 会，但它只作为「某个系统的第一个程序」运行，当时并没有在跑——而之后两次开机各观察了 228 秒都完好，所以究竟是谁挂的还不清楚。但这件事值得弄清楚：同样的挂载会把它之后启动的每个程序都挡在设备节点之外。
+
+## 40. keymaster 注册上了：它自己的库要找一个路径
+
+§39 那条 abort 的原因本来要走 logd，而这个 recovery 没有 logd。于是换了个办法把原因读出来：一个小程序自己绑住 `/dev/socket/logdw`——每个程序的 `liblog` 都往这里写——把收到的帧打出来。keymaster 说的是：
+
+    keymaster connect start
+    km handle_=6
+    cmd:48 Received 4 byte response
+    hwservicemanager is not supported on the device.
+    Trying to get transport of android.hardware.keymaster@4.0::IKeymasterDevice/default without hwservicemanager
+    Service android.hardware.keymaster@4.0::IKeymasterDevice/default must be in VINTF manifest in order to register/get.
+    Could not register service for Keymaster 4.0 (-2147483648)
+
+TEE 是答了的（`cmd:48`），所以 §39 修守护进程那一步是成立的。失败的是向硬件服务目录注册——而解密页要问的一切都在这一步后面。
+
+**为什么。** 手机自己的 `libhidlbase` 判断「这台设备有没有硬件服务目录」的办法，是去 recovery 自己的三条路径里找它的程序：`/system/system_ext/bin/hwservicemanager`、`/system_ext/bin/...`、`/system/bin/...`（这几串在 `/vendor/lib64/libhidlbase.so` 里）。这台手机把它装在 `system_ext`，recovery 挂在 `/mnt/system_ext`，所以三条一条都不存在：每个 HIDL 程序都据此认为这台设备没有目录，走 passthrough 那条路，又找不到「本来要向目录注册的接口」在 VINTF 清单里的条目，于是拒绝。目录自己其实在跑，也已经报过 `hwservicemanager.ready`——库根本没有去看。
+
+**修法。** 设备配置的 `[[service]]` 现在多了 `also_at`：程序除了自己的路径之外，还必须能被找到的那些路径；recovery 在启动它之前把每一条都建成指向它的链（`services::link_where_asked`）。dandelion 写的是 `/system/bin/hwservicemanager`。r20 的日志里是
+
+    /mnt/system_ext/bin/hwservicemanager is also at /system/bin/hwservicemanager
+
+注册则成了 recovery 自己等的那个条件，而且等到了：开机 10 秒时 `ready with android.hardware.keymaster@4.0::IKeymasterDevice/default`，37 分钟后还是同一个进程，日志里没有一条 abort。
+
+**解密，端到端。** 密钥服务注册上之后，菜单里的「解密」能开 data（r20，2026-12-11）：recovery 挂上 `/data` 和机主自己的文件，文件管理里列出的就是这台手机自己的存储和它原本的名字。证据是读出来的文件而不是屏上的字：走 MTP——由 recovery 自己的进程服务，不是外部助手——把一个 51,195,860 字节的 `OrangeFox-R12.1_7.1-Stable-blossom.zip` 从 `/sdcard` 拿到电脑上，SHA-256 是 `1A9941A9...4117A951`，与当初放进去的那份一致。
+
+**一个要写下来的前提。** 从别的进程（比如 `adb shell`）去读 data 分区的文件，仍然会得到 `Required key not available`：钥匙是对「打开这个分区的那个进程」放进去的，别的进程一把都没有。目录名可能还会显示为原本的样子一阵子，因为 recovery 已经查过、落在缓存里。这不是解密页坏了，而是「每个进程一套 keyring」的意思。
+
+**logd 仍然没起来，但它的来龙去脉现在清楚了。** recovery 自带的 `logd` 是 32 位（`/system/bin/logd`，ELF class 32、ARM），而 `/system/lib64` 里放的是 `[logd] libraries` 拷过去的那两个库——`libsysutils.so` 与 `libcap.so` 的 64 位版本——既不在 32 位 loader 会找的目录（`/system/lib`）里，类型也不对。它的 `NEEDED` 里还写着 `libaed.so`，这是任何分区都没有的 MediaTek 库（vendor 里那个叫 `libaedv.so`，是另一个库）；`logd` 没有从它导入任何符号，所以一个空的替身就能满足 loader——但「为一个 vendor 库发一个替身」是决定，不是细节，留给之后的构建。在那之前，要读 abort 带的原因，就照本节开头那样做：自己绑住 `/dev/socket/logdw`，把收到的打出来。

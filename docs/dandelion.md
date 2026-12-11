@@ -1278,7 +1278,7 @@ to a short packet as unbounded (`kernel.rs`). A partial transfer's length is a
 32-bit parameter, so the count of bytes sent fits it by construction. What the
 protocol does not allow is telling a computer the size of such a file.
 
-## 39. The key service: the daemon runs now, the keymaster still aborts
+## 39. The key service: the two faults that stood before the data partition
 
 Two faults stood between this recovery and a decrypted data partition on
 2026-12-11. One of them is mended.
@@ -1298,7 +1298,8 @@ ends with `signal: 6 (SIGABRT)` about once a second, and run by hand it says onl
 `libc: Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)`. The message an abort carries
 goes to logd, and this recovery never gets logd up (`logd not started, and kept
 off: logd.ready is None after 5000 ms`), so the reason is lost. Until that
-service registers, the decrypt page has no keymaster to ask.
+service registers, the decrypt page has no keymaster to ask — and §40 finds why
+it did not register, and what it took to make it.
 
 **A note on `/dev`.** On one boot the framebuffer, the input devices and the TEE
 nodes were all missing: `/dev` held seven entries, and `/proc/self/mountinfo`
@@ -1308,3 +1309,71 @@ here mounts `/dev` — `skyward-system-init` does, but only as a system's first
 program, and it was not running — and two later boots stayed whole for the 228 s
 each was watched, so what did it is not known yet. It is worth knowing: the same
 mount would take the device nodes away from every program started after it.
+
+## 40. The keymaster registers: a path its own library looks for
+
+The abort of §39 carried its reason to logd, and this recovery has no logd. So
+the reason was taken another way: a small program bound `/dev/socket/logdw`
+itself — the socket every program's `liblog` writes to — and printed the frames
+that arrived. The keymaster spoke:
+
+    keymaster connect start
+    km handle_=6
+    cmd:48 Received 4 byte response
+    hwservicemanager is not supported on the device.
+    Trying to get transport of android.hardware.keymaster@4.0::IKeymasterDevice/default without hwservicemanager
+    Service android.hardware.keymaster@4.0::IKeymasterDevice/default must be in VINTF manifest in order to register/get.
+    Could not register service for Keymaster 4.0 (-2147483648)
+
+The TEE answered (`cmd:48`), so §39's daemon fix holds. What failed was the
+registration with the hardware service directory — and with it, everything the
+decrypt page asks for.
+
+**Why.** The phone's `libhidlbase` decides whether a device has a hardware
+service directory by looking for its program at three of the recovery's own
+paths: `/system/system_ext/bin/hwservicemanager`, `/system_ext/bin/...` and
+`/system/bin/...` (the strings are in `/vendor/lib64/libhidlbase.so`). This
+phone keeps it on `system_ext`, which a recovery mounts at `/mnt/system_ext`, so
+none of the three exists and every HIDL program concludes the device runs
+without a directory: it takes the passthrough road, finds no VINTF manifest
+entry for an interface it would have registered with a directory, and refuses.
+The directory itself was running, and had said `hwservicemanager.ready`: the
+library never looked.
+
+**The fix.** `[[service]]` in the device configuration now carries `also_at`,
+the paths a program has to be found at besides its own; the recovery makes each
+one a link to the program before it starts it (`services::link_where_asked`).
+Dandelion names `/system/bin/hwservicemanager`. On r20 the log reads
+
+    /mnt/system_ext/bin/hwservicemanager is also at /system/bin/hwservicemanager
+
+and the registration is what the recovery waits for and gets: `ready with
+android.hardware.keymaster@4.0::IKeymasterDevice/default` ten seconds after
+boot, the same process thirty-seven minutes later, and no abort in the log.
+
+**Decryption, end to end.** With the key service registered, 解密 opens data
+(r20, 2026-12-11): the recovery mounts `/data` and the owner's own files, and
+its file manager lists the phone's storage with the names it has. The evidence
+is a file read rather than a screen: over MTP — served by the recovery's own
+process, not by a helper — a 51,195,860-byte
+`OrangeFox-R12.1_7.1-Stable-blossom.zip` came off `/sdcard` and hashed
+`1A9941A9...4117A951`, the same SHA-256 as the copy that was put there.
+
+**A caveat worth writing down.** A file of the data partition read from another
+process — `adb shell`, say — still fails with `Required key not available`: the
+keys are let in for the process that opened the partition, and another process
+has none of them. Directory names may still read as they are for a while, out of
+what the recovery has already looked up. That is not the decrypt page failing; it
+is what a keyring per process means.
+
+**logd is still off, and its whole story is known now.** The recovery's own
+`logd` is 32-bit (`/system/bin/logd`, ELF class 32, ARM), while `/system/lib64`
+holds the two libraries `[logd] libraries` copied there — 64-bit copies of
+`libsysutils.so` and `libcap.so` — so they are neither in the folder a 32-bit
+loader searches (`/system/lib`) nor of the class it takes. Its `NEEDED` list
+also names `libaed.so`, a MediaTek library no partition of this phone carries
+(the vendor has `libaedv.so`, another library); `logd` imports no symbol from
+it, so an empty stand-in would satisfy the loader — but a recovery that ships a
+stub for a vendor library is a decision, not a detail, and it is left for a
+later build. Until then the reason an abort carries can be read the way this
+section opened: bind `/dev/socket/logdw` yourself, and print what arrives.

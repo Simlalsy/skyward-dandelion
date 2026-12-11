@@ -51,6 +51,13 @@ libraries = ["/mnt/system_ext/lib64", "/mnt/system/system/lib64", "/system/lib64
 user = "system"
 groups = ["system"]
 ready_property = "hwservicemanager.ready"
+# The phone's libhidlbase asks whether the directory is here by looking for
+# its program at /system/system_ext/bin, /system_ext/bin and /system/bin, and
+# takes the device as one without a directory where none of the three holds
+# it: the keymaster then registers with nothing and aborts. The program is on
+# system_ext, mounted at /mnt, so a recovery keeps a link to it at one of the
+# three paths.
+also_at = ["/system/bin/hwservicemanager"]
 
 # The Microtrust TEE the beanpod keymaster talks to. Its daemon loads the
 # trusted applications (the -r/-t words are their UUIDs, as the phone's own

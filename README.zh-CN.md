@@ -20,7 +20,7 @@ recovery。
 |---|---|
 | 触摸、点击唤醒、中文界面 | 15 种语言；触摸从 `/dev/input/event2` 读取 |
 | 滑动不撕裂 | 每帧画进面板没有显示的那一页帧缓冲，画完再 pan 过去；`fb0/pan` 依次为 0,0 → 0,1600 → 0,3200（r16） |
-| 解密 `/data` | 冷启动后 `/data` 以 f2fs 打开（先挂载 `binderfs`） |
+| 解密 `/data` | 从「解密」页进入（r20）：密钥服务向硬件服务目录注册成功，`/data` 挂上，机主自己的文件读得出来——一个 51,195,860 字节的文件经 MTP 从 `/sdcard` 取回，SHA-256 与原件一致 |
 | MTP 文件传输 | 写入 2 MiB 并读回，SHA-256 一致 |
 | MTP 删除 | `DeleteObject` 返回 `0x2001`，对象与文件都被移除 |
 | MTP 边界情况 | 空文件、中文文件名、嵌套文件夹均可写入；超长文件名被拒绝 |
@@ -46,6 +46,12 @@ recovery。
 - **sideload 需要滑一下。** 用 `adb sideload` 刷带安装脚本的 zip 时，手机会停在确认页；在这之前电脑端
   不再输出任何内容，滑动之后脚本执行到 `Ran { wipe_cache: false }`。
 - **未实际测试。** OTG U 盘与 microSD 卡（手头没有硬件）。
+- **钥匙跟着「打开分区的那个进程」。** 从 `adb shell` 读 `/data` 下的文件会得到
+  `Required key not available`：钥匙是对打开分区的那个进程放进去的，而 recovery 自己的文件管理与
+  MTP 服务就是那个进程。
+- **logd 仍然起不来。** recovery 自带的 `logd` 是 32 位，且需要一个这台手机任何分区都没有的
+  MediaTek `libaed.so`，所以各程序记的日志不会被收集
+  （[§40](docs/dandelion.zh-CN.md#40-keymaster-注册上了它自己的库要找一个路径)）。
 
 ## 署名与许可
 
