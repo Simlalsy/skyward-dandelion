@@ -39,8 +39,18 @@ efs = ["nvram", "nvdata", "nvcfg", "protect1", "protect2", "persist"]
 
 # logd runs on the installed system's own libraries, so the phone's programs
 # (the beanpod key service among them) have somewhere to write what they log.
+# The stock recovery's logd is a 32-bit program built against the recovery's
+# older C++ library, while the installed system's 32-bit libraries are built
+# against a newer one: they are kept in a folder of their own that only logd
+# is told to search, which skyward-pack writes the rules for. logd also names
+# a MediaTek library no partition of this phone carries any more and imports
+# nothing from it, so the vendor's own later series stands in for it.
 [logd]
-libraries = ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib64/libcap.so"]
+folder = "/skyward/lib32"
+libraries = ["/mnt/system/system/lib/libsysutils.so", "/mnt/system/system/lib/libcap.so", "/mnt/system/system/lib/libc++.so"]
+
+[logd.stand_ins]
+"libaed.so" = "/vendor/lib/libaedv.so"
 
 # The directory the hardware services of the older kind register with. The
 # phone's own init starts it as part of the system it boots; nothing starts it

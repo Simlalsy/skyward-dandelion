@@ -680,34 +680,75 @@ fn hand_over(owners: &[skyward_config::Owners]) -> Result<usize> {
     Ok(handed)
 }
 
-/// The folder the recovery's own programs load their libraries from.
-#[cfg(target_os = "android")]
-const RECOVERY_LIBRARIES: &str = "/system/lib64";
-
-/// How long logd may take to say it is ready once started.
+/// How long logd may take to come up once started.
 #[cfg(target_os = "android")]
 const LOGD_READY: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a logd that is up is watched before it is taken as staying up.
+#[cfg(target_os = "android")]
+const LOGD_STAYS_UP: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Whether a program of this name is running.
+#[cfg(target_os = "android")]
+fn running(named: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return false };
+    entries.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().parse::<u32>().is_ok()
+            && std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|comm| comm.trim_end() == named)
+    })
+}
+
 /// Give the recovery's own logd the libraries of the installed system it
-/// loads, and start it at once rather than on init's next try, so that it
-/// keeps what the phone's own programs log from their start. Each library
-/// is copied beside the recovery's own under a name of its own and then
-/// renamed into place, so a logd an earlier run of the recovery service
-/// started keeps the copy it has open.
+/// loads, in the folder it is told to search first, and start it at once
+/// rather than on init's next try, so that it keeps what the phone's own
+/// programs log from their start. Each library is copied under a name of its
+/// own and then renamed into place, so a logd an earlier run of the recovery
+/// service started keeps the copy it has open.
+///
+/// A stock recovery's logd is a 32-bit program built against the recovery's
+/// older C++ library, while the installed system's 32-bit libraries are built
+/// against a newer one: put beside the recovery's own they would be handed to
+/// every other 32-bit program the recovery starts, so they go in a folder of
+/// their own that only logd searches, the rules for which skyward-pack writes.
+/// One of them may stand in for a library the phone no longer carries under
+/// the name logd was built against.
+///
+/// Whether it runs is read from the process table: this build's init sets no
+/// property for it, so a logd that linked and stayed up would otherwise be
+/// taken for one that never started.
 #[cfg(target_os = "android")]
 fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
+    let folder = Path::new(&logd.folder);
+    std::fs::create_dir_all(folder).with_context(|| format!("make {}", folder.display()))?;
     for library in &logd.libraries {
-        services::place(Path::new(library), Path::new(RECOVERY_LIBRARIES))?;
+        services::place(Path::new(library), folder)?;
     }
+    for (name, from) in &logd.stand_ins {
+        services::place_as(Path::new(from), folder, name)?;
+    }
+    // init starts its own copy of logd as the phone boots and starts it again
+    // whenever it ends: with the libraries there now, it is stopped and
+    // started once.
+    let _ = skyward_sys::set_prop("ctl.stop", "logd");
     skyward_sys::set_prop("ctl.start", "logd")?;
-    if let Err(e) = skyward_sys::wait_prop("logd.ready", "true", LOGD_READY) {
-        // Init starts a service that cannot link again and again; on a phone
-        // whose logd wants libraries only its own system ships, keeping it
-        // off is the honest end of the try.
-        let _ = skyward_sys::set_prop("ctl.stop", "logd");
-        return Err(e);
+    let deadline = std::time::Instant::now() + LOGD_READY;
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if running("logd") {
+            std::thread::sleep(LOGD_STAYS_UP);
+            if running("logd") {
+                // Android's own init says this for the programs that ask it
+                // whether what they log goes anywhere; nothing in this
+                // recovery does, so it is said here.
+                skyward_sys::set_prop("logd.ready", "true")?;
+                return skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()));
+            }
+        }
     }
-    skyward_sys::kmsg(&format!("logd runs with {} libraries of the installed system", logd.libraries.len()))
+    // init starts a service that cannot link again and again; keeping it off
+    // is the honest end of the try.
+    let _ = skyward_sys::set_prop("ctl.stop", "logd");
+    Err(anyhow!("logd did not stay up with the libraries of the installed system"))
 }
 
 /// Put the libraries the phone keeps where a recovery's loader does not
@@ -718,7 +759,7 @@ fn start_logd(logd: &skyward_config::Logd) -> Result<()> {
 #[cfg(target_os = "android")]
 fn place_libraries(libraries: &skyward_config::Libraries) -> Result<()> {
     for library in &libraries.paths {
-        services::place(Path::new(library), Path::new(RECOVERY_LIBRARIES))?;
+        services::place(Path::new(library), Path::new(skyward_config::RECOVERY_LIBRARIES))?;
     }
     skyward_sys::kmsg(&format!("{} of the phone's own libraries put beside the recovery's", libraries.paths.len()))
 }

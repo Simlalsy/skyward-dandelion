@@ -197,10 +197,19 @@ fn link_where_asked(s: &Service) -> Result<()> {
 /// put. It is copied under another name and renamed into place, so a
 /// program that has an earlier copy open keeps the one it has.
 pub fn place(library: &Path, folder: &Path) -> Result<PathBuf> {
-    let to = folder.join(library.file_name().with_context(|| format!("{} names no file", library.display()))?);
+    let name = library.file_name().with_context(|| format!("{} names no file", library.display()))?;
+    place_as(library, folder, &name.to_string_lossy())
+}
+
+/// Copy `from` into `folder` under `name` and give where it is put, as
+/// [`place`] copies a library under its own: a library the phone keeps under
+/// another name goes where the name its user was built against is looked
+/// for.
+pub fn place_as(from: &Path, folder: &Path, name: &str) -> Result<PathBuf> {
+    let to = folder.join(name);
     let mut part = to.clone().into_os_string();
     part.push(".part");
-    fs::copy(library, &part).with_context(|| format!("copy {} to {}", library.display(), Path::new(&part).display()))?;
+    fs::copy(from, &part).with_context(|| format!("copy {} to {}", from.display(), Path::new(&part).display()))?;
     fs::rename(&part, &to).with_context(|| format!("put {} in place", to.display()))?;
     Ok(to)
 }

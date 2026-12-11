@@ -1103,4 +1103,43 @@ TEE 是答了的（`cmd:48`），所以 §39 修守护进程那一步是成立�
 
 **一个要写下来的前提。** 从别的进程（比如 `adb shell`）去读 data 分区的文件，仍然会得到 `Required key not available`：钥匙是对「打开这个分区的那个进程」放进去的，别的进程一把都没有。目录名可能还会显示为原本的样子一阵子，因为 recovery 已经查过、落在缓存里。这不是解密页坏了，而是「每个进程一套 keyring」的意思。
 
-**logd 仍然没起来，但它的来龙去脉现在清楚了。** recovery 自带的 `logd` 是 32 位（`/system/bin/logd`，ELF class 32、ARM），而 `/system/lib64` 里放的是 `[logd] libraries` 拷过去的那两个库——`libsysutils.so` 与 `libcap.so` 的 64 位版本——既不在 32 位 loader 会找的目录（`/system/lib`）里，类型也不对。它的 `NEEDED` 里还写着 `libaed.so`，这是任何分区都没有的 MediaTek 库（vendor 里那个叫 `libaedv.so`，是另一个库）；`logd` 没有从它导入任何符号，所以一个空的替身就能满足 loader——但「为一个 vendor 库发一个替身」是决定，不是细节，留给之后的构建。在那之前，要读 abort 带的原因，就照本节开头那样做：自己绑住 `/dev/socket/logdw`，把收到的打出来。
+**logd 仍然没起来，但它的来龙去脉现在清楚了。** recovery 自带的 `logd` 是 32 位（`/system/bin/logd`，ELF class 32、ARM），而 `/system/lib64` 里放的是 `[logd] libraries` 拷过去的那两个库——`libsysutils.so` 与 `libcap.so` 的 64 位版本——既不在 32 位 loader 会找的目录（`/system/lib`）里，类型也不对。它的 `NEEDED` 里还写着 `libaed.so`，这是任何分区都没有的 MediaTek 库（vendor 里那个叫 `libaedv.so`，是另一个库）；`logd` 没有从它导入任何符号，所以一个空的替身就能满足 loader——但「为一个 vendor 库发一个替身」是决定，不是细节，留给之后的构建。在那之前，要读 abort 带的原因，就照本节开头那样做：自己绑住 `/dev/socket/logdw`，把收到的打出来。§41 接过了这个决定，并让它跑起来。
+
+## 41. logd 起来了：它自己的库目录，与一帧的格式
+
+§40 把 logd 停在「没起来」，并把等着的那个决定写清楚了：recovery 自带的 `logd` 要一个任何分区都没有的 MediaTek `libaed.so`；而 `[logd] libraries` 给它拷的那两个库，是 32 位库的 64 位同名版本，被放进 32 位 loader 根本不搜的 `/system/lib64`。
+
+**让它链接上的是什么。** 已装系统的 `/system/lib` 里带着原厂 recovery 那个 `logd` 当初链接的 32 位库：`libsysutils.so`、`libcap.so`，以及一个比 recovery 自己那份更新的 `libc++.so`。把它们和 recovery 自己的 32 位库放在一起，就等于把它们交给 recovery 启动的每一个 32 位程序（`adbd` 也在内），新 C++ 库会为了旧的而把它们弄坏。所以它们进一个自己的目录 `/skyward/lib32`，只让 `logd` 去找：init 按文件名顺序读一个目录里的规则，于是 `skyward-pack` 写 `system/etc/init/logd0.skyward.rc`——排在原厂 `logd.rc` 之后，给原厂规则已经描述好的那个服务补上 `override` 与 `setenv LD_LIBRARY_PATH /skyward/lib32`。
+
+`libaed.so` 则由配置说明谁来顶替：
+
+    [logd.stand_ins]
+    "libaed.so" = "/vendor/lib/libaedv.so"
+
+`logd` 没有从它点名的库里导入任何符号，所以 loader 只需要一个类型对得上的东西能打开——vendor 后来那版 `libaedv.so` 是这台手机自己的库，不是移植方凭空造的替身。`[logd] folder` 默认 `/system/lib64`（给 64 位 logd 的手机）；dandelion 写的是 `/skyward/lib32`。
+
+**「就绪」看进程，不看属性。** 这个构建的 init 从不给 logd 设 `logd.ready`，所以即使 logd 起来了，recovery 等那个属性也一定判失败。现在它在 `/proc` 里找一个叫 `logd` 的进程，一秒后还在才算数，然后自己把 `logd.ready` 设上，给那些「我记的日志到底有没有人去收」的程序看。
+
+**r21（2026-12-11）刷入并开机之后：**
+
+    init.svc.logd=running          logd.ready=true
+    /dev/socket/logd  logdr  logdw
+    /skyward/lib32: libaed.so  libc++.so  libcap.so  libsysutils.so
+
+`logd` 自己的记账回答 `getLogSize 0` 是 262144——它 256 KiB 的主缓冲——`getLogSizeUsed 0` 是 61719 字节。手写的探针发了一帧 53 字节，计数变成 61761，dump 把这条读了回来：
+
+    00000000   981/  981 1796989329.235238186 4 skyward: skyward logd probe 20261211T1944
+
+多出来的 42 字节正好是优先级 1 字节、tag 8 字节、正文 33 字节：帧被收下、记账、再原样交还。同一次 dump 里还有 397 条，最早的是开机时写的——recovery 启动期间各程序记的日志，现在读得到，不用再靠猜。
+
+**两套格式都写下来，因为它们不是一套。** 写端的一帧是 11 字节，后面是优先级字节、tag 和它的 nul、正文和它的 nul：
+
+    uint8  id                     进哪个缓冲（0 = main）
+    uint16 tid
+    uint32 seconds、uint32 nanoseconds    实时时间，packed
+
+读端收到的一条是 28 字节，后面才是同样的优先级/tag/正文：`len, hdr_size, pid, tid, seconds, nanoseconds, lid, uid`。把读端的头发给写端 socket，帧会被无提示地丢弃：前 4 字节被当成缓冲 id，超过 `LOG_ID_MAX` 直接拒。
+
+读取用两个不同种类的 socket。`logdr` 是包 socket，收一行文本——`dumpAndClose lids=0` 取现有的、`stream lids=0` 跟着看，可加 ` tail=`、` start=`、` pid=` 收窄——每条条目回一个包。控制 socket `logd` 是流 socket，收文本（`getLogSize 0`、`getLogSizeUsed 0`、`clear 0`），**只答一次且不关闭**：读到对端挂断为止的客户端会永远等下去，探针的第一版就是这么卡住的。探针在移植工作目录的 `logwrite.c` 与 `logread.c`。
+
+**仍然成立的那条。** 缓冲只在内存里。这里的 `logd` 没有可写的文件——那要 `logcatd`，这个 ramdisk 没有——所以一重启日志就没了；手机上也没有 `logcat`，读回来就是上面两个 socket。

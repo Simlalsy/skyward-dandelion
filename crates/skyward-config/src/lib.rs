@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// Recovery ramdisk files Skyward reads, adds or changes, as archive paths
@@ -34,6 +34,10 @@ pub mod ramdisk {
     pub const TASK_PROFILES: &str = "system/etc/task_profiles.json";
     /// The init rules that set up file transfer's USB function.
     pub const MTP_RC: &str = "system/etc/init/skyward-mtp.rc";
+    /// The rules that give logd a loader path of its own. init reads a
+    /// folder's rules in name order, so a name that follows "logd.rc" leaves
+    /// the stock rules for it in place and overrides only what is said here.
+    pub const LOGD_RC: &str = "system/etc/init/logd0.skyward.rc";
 
     /// Whether the running root is Skyward's recovery ramdisk.
     pub fn in_recovery() -> bool {
@@ -257,8 +261,31 @@ pub struct Strength {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Logd {
     /// Libraries of the installed system it loads that the recovery's own
-    /// library folder lacks, put there before it is started.
+    /// library folder lacks, put where it is told to look before it starts.
     pub libraries: Vec<String>,
+    /// The folder the libraries go in, which its loader is told to search
+    /// before the recovery's own. The stock recovery's logd is a 32-bit
+    /// program built against the recovery's older C++ library, while the
+    /// installed system's 32-bit libraries are built against a newer one:
+    /// put beside the recovery's own they would be handed to every other
+    /// 32-bit program too, so a phone whose logd needs them keeps them in a
+    /// folder of their own.
+    #[serde(default = "the_recovery_libraries")]
+    pub folder: String,
+    /// Libraries logd names that the phone keeps under another name: the
+    /// vendor's library of a later series stands in for the one the stock
+    /// recovery was built against and the installed system no longer
+    /// carries. logd imports no symbol from the library it names, so all the
+    /// loader has to be given is something of the right kind to open.
+    #[serde(default)]
+    pub stand_ins: BTreeMap<String, String>,
+}
+
+/// The folder a recovery's own programs load their libraries from.
+pub const RECOVERY_LIBRARIES: &str = "/system/lib64";
+
+fn the_recovery_libraries() -> String {
+    RECOVERY_LIBRARIES.to_string()
 }
 
 /// Libraries of the phone's own partitions to put beside the recovery's
@@ -604,6 +631,22 @@ impl DeviceConfig {
                 let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
                 ensure!(from_the_top(path) && plain && path.file_name().is_some(), "[logd] libraries: {library} is not an absolute path to a file");
             }
+            let folder = Path::new(&logd.folder);
+            let plain = folder.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+            ensure!(
+                from_the_top(folder) && plain && folder.file_name().is_some(),
+                "[logd] folder: {} is not an absolute path to a folder",
+                logd.folder
+            );
+            for (name, from) in &logd.stand_ins {
+                ensure!(
+                    !name.is_empty() && !name.contains('/') && name != "." && name != "..",
+                    "[logd] stand_ins: {name} is not a file name"
+                );
+                let path = Path::new(from);
+                let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+                ensure!(from_the_top(path) && plain && path.file_name().is_some(), "[logd] stand_ins: {from} is not an absolute path to a file");
+            }
         }
         if let Some(libraries) = &cfg.libraries {
             for library in &libraries.paths {
@@ -691,6 +734,8 @@ mod tests {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/nezha.toml")).unwrap();
         let logd = cfg.logd.expect("the 17 Ultra's recovery leaves out what its logd loads");
         assert_eq!(logd.libraries, ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib64/libcap.so"]);
+        assert_eq!(logd.folder, "/system/lib64", "its logd is 64-bit, as the recovery's own programs are");
+        assert!(logd.stand_ins.is_empty(), "it names no library the phone keeps under another name");
         let ishtar = DeviceConfig::parse(include_str!("../../../devices/ishtar.toml")).unwrap();
         assert_eq!(ishtar.logd, None, "the 13 Ultra's recovery carries both");
     }
@@ -735,6 +780,48 @@ mod tests {
         for bad in ["lib64/libcap.so", "/", "/mnt/system/../lib64/libcap.so", ""] {
             assert!(with(bad).is_err(), "{bad} is refused");
         }
+    }
+
+    #[test]
+    fn a_folder_for_logds_libraries_is_an_absolute_path_to_a_folder() {
+        let with = |folder: &str| {
+            DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[logd]\nlibraries = []\nfolder = \"{folder}\"\n"))
+        };
+        assert!(with("/skyward/lib32").is_ok(), "a folder of its own");
+        for bad in ["skyward/lib32", "/", "/skyward/../lib32", ""] {
+            assert!(with(bad).is_err(), "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn a_stand_in_for_logd_is_a_file_name_and_the_file_it_is_taken_from() {
+        let with = |name: &str, from: &str| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[logd]\nlibraries = []\n[logd.stand_ins]\n\"{name}\" = \"{from}\"\n"
+            ))
+        };
+        assert!(with("libaed.so", "/vendor/lib/libaedv.so").is_ok());
+        for bad in ["", "/libaed.so", "lib/libaed.so", "..", "."] {
+            assert!(with(bad, "/vendor/lib/libaedv.so").is_err(), "{bad} is not a file name");
+        }
+        for bad in ["vendor/lib/libaedv.so", "/", "/vendor/lib/../libaedv.so", ""] {
+            assert!(with("libaed.so", bad).is_err(), "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn dandelion_keeps_its_logds_libraries_in_a_folder_of_their_own() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/dandelion.toml")).unwrap();
+        let logd = cfg.logd.expect("the Redmi 9A's stock logd is 32-bit and needs the installed system's 32-bit libraries");
+        assert_eq!(logd.folder, "/skyward/lib32", "the C++ library there is newer than the recovery's own");
+        assert_eq!(
+            logd.libraries,
+            ["/mnt/system/system/lib/libsysutils.so", "/mnt/system/system/lib/libcap.so", "/mnt/system/system/lib/libc++.so"]
+        );
+        assert_eq!(
+            logd.stand_ins,
+            [("libaed.so".to_string(), "/vendor/lib/libaedv.so".to_string())].into_iter().collect::<BTreeMap<_, _>>()
+        );
     }
 
     #[test]

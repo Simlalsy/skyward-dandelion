@@ -151,7 +151,7 @@ fn main() -> Result<()> {
                 anyhow::bail!("{} holds {}, which is not a stock recovery", stock.display(), e.name);
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
-            skyward_config::DeviceConfig::load(&config)?;
+            let device = skyward_config::DeviceConfig::load(&config)?;
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -171,6 +171,15 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // A logd that loads libraries the recovery's own folder must not
+            // hold — the installed system's newer 32-bit C++ library among
+            // them — is given a loader path of its own, in rules that follow
+            // the stock ones and leave them in place.
+            if let Some(logd) = &device.logd
+                && logd.folder != skyward_config::RECOVERY_LIBRARIES
+            {
+                rd.add(paths::LOGD_RC, 0o644, logd_rules(&logd.folder).into_bytes())?;
+            }
             // Libraries the vendor's key service was built against, placed
             // where libraries_of looks first for a vendor program, so it binds
             // to these rather than the installed system's newer namesakes.
@@ -300,6 +309,21 @@ const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
 /// The init rules that give the USB port file transfer beside adb, which a
 /// stock recovery does not offer.
 const MTP_RC: &[u8] = include_bytes!("mtp.rc");
+
+/// The rules that put logd on a loader path of its own, which the recovery's
+/// other programs do not search: the stock rules describe the program, its
+/// sockets, its account and its capabilities, and are kept as they are.
+fn logd_rules(folder: &str) -> String {
+    let mut rules = String::from(
+        "# Written by skyward-pack. logd on this phone loads libraries the recovery's\n\
+         # own folder must not hold — the installed system's newer C++ library among\n\
+         # them — so it is given a folder of their own, which it searches first.\n",
+    );
+    rules.push_str("service logd /system/bin/logd\n");
+    rules.push_str("    override\n");
+    rules.push_str(&format!("    setenv LD_LIBRARY_PATH {folder}\n"));
+    rules
+}
 
 /// A property file without the lines that set any of `names`.
 fn without(props: &[u8], names: &[&str]) -> Vec<u8> {

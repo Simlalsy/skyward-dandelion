@@ -1376,4 +1376,86 @@ also names `libaed.so`, a MediaTek library no partition of this phone carries
 it, so an empty stand-in would satisfy the loader — but a recovery that ships a
 stub for a vendor library is a decision, not a detail, and it is left for a
 later build. Until then the reason an abort carries can be read the way this
-section opened: bind `/dev/socket/logdw` yourself, and print what arrives.
+section opened: bind `/dev/socket/logdw` yourself, and print what arrives. §41
+takes that decision and makes it run.
+
+## 41. logd runs: a folder of its own, and the frame a writer sends
+
+§40 left logd off and named the decision it waited for: the recovery's own `logd`
+names a MediaTek `libaed.so` that no partition of this phone carries, and the two
+libraries `[logd] libraries` copied for it were 64-bit namesakes of 32-bit
+libraries, put in `/system/lib64` where a 32-bit loader never looks.
+
+**What made it link.** The installed system carries the 32-bit libraries the
+stock recovery's `logd` was built against, in its own `/system/lib`:
+`libsysutils.so`, `libcap.so`, and a `libc++.so` newer than the recovery's own.
+Put beside the recovery's 32-bit libraries they would be handed to every 32-bit
+program the recovery starts, `adbd` among them, and the newer C++ library would
+break those for the older one's sake. So they go in a folder of their own,
+`/skyward/lib32`, which only `logd` is told to search: init reads a folder's
+rules in name order, so `skyward-pack` writes `system/etc/init/logd0.skyward.rc`,
+which follows the stock `logd.rc` and adds `override` and
+`setenv LD_LIBRARY_PATH /skyward/lib32` to the service the stock rules already
+describe.
+
+For `libaed.so` the configuration says what stands in for it:
+
+    [logd.stand_ins]
+    "libaed.so" = "/vendor/lib/libaedv.so"
+
+`logd` imports no symbol from the library it names, so all the loader needs is
+something of the right kind to open — and the vendor's later `libaedv.so` is the
+phone's own library, not a stub this port invents. `[logd] folder` defaults to
+`/system/lib64`, for a phone whose `logd` is 64-bit; dandelion's says
+`/skyward/lib32`.
+
+**Ready is a process, not a property.** This build's init sets no `logd.ready`
+for `logd`, so the recovery's wait on that property failed even when `logd` came
+up. It now looks for a process named `logd` in `/proc`, keeps the start only if
+the process is still there a second later, and then sets `logd.ready` itself for
+the programs that ask whether what they log goes anywhere.
+
+**On r21 (2026-12-11),** with the image flashed and the phone booted:
+
+    init.svc.logd=running          logd.ready=true
+    /dev/socket/logd  logdr  logdw
+    /skyward/lib32: libaed.so  libc++.so  libcap.so  libsysutils.so
+
+`logd`'s own bookkeeping answered `getLogSize 0` with 262144 — its 256 KiB main
+buffer — and `getLogSizeUsed 0` with 61719 bytes held. The hand-written probe
+sent one frame of 53 bytes; the count became 61761, and the dump read the entry
+back:
+
+    00000000   981/  981 1796989329.235238186 4 skyward: skyward logd probe 20261211T1944
+
+The +42 bytes are the priority byte, the eight-byte tag and the thirty-three-byte
+text: the frame was taken, accounted and handed back. The same dump holds 397
+entries, the oldest from boot — what the phone's programs logged while the
+recovery started can now be read rather than guessed at.
+
+**The two formats, written down, because they are not one.** A writer's frame is
+eleven bytes and then the priority byte, the tag and its nul, then the text and
+its nul:
+
+    uint8  id                     which buffer (0 = main)
+    uint16 tid
+    uint32 seconds, uint32 nanoseconds    realtime, packed
+
+A reader's entry is twenty-eight bytes and then the same priority/tag/text:
+`len, hdr_size, pid, tid, seconds, nanoseconds, lid, uid`. Sending the reader's
+header to the writer's socket gets the frame dropped without a word: its first
+four bytes are read as a buffer id, and one past `LOG_ID_MAX` is refused.
+
+Reading is two sockets of different kinds. `logdr` is a packet socket that takes
+one line — `dumpAndClose lids=0` for what is held, `stream lids=0` to follow, with
+` tail=`, ` start=` and ` pid=` to narrow — and answers one packet per entry. The
+control socket `logd` is a stream socket that takes text (`getLogSize 0`,
+`getLogSizeUsed 0`, `clear 0`) and answers once **without closing**: a client
+that reads until the other end hangs up waits for ever, which is how the first
+version of the probe hung. The probes are `logwrite.c` and `logread.c` in the
+port's working folder.
+
+**What is still true.** The buffer is memory. `logd` here has no file to write
+to — it would need `logcatd`, which this ramdisk does not carry — so a reboot
+takes the log with it, and there is no `logcat` on the phone to read it back:
+the two sockets above are the whole reader.

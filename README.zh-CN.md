@@ -28,6 +28,7 @@ recovery。
 | 备份与恢复 | boot、dtbo 与各 vbmeta 镜像备份带校验；一次恢复写回 vbmeta_system、vbmeta_vendor、recovery、nvram、nvdata、nvcfg、protect1、protect2、persist，结果 `backup restored, all but []`；另有 7.3 GiB 备份（system、vendor、product、odm、system_ext、data、内部存储）恢复同样 `all but []` |
 | 挂载、文件管理 | 界面内挂载 super 中的 system、vendor、product、odm、system_ext；解密后 `/sdcard` 可用 |
 | ADB | recovery 运行时可获得 root shell |
+| 程序日志 | r21 起 recovery 的 `logd` 能跑：手写的 53 字节探针帧被收下，账面增加该条目的 42 字节，dump 原样读回；缓冲区里共 397 条，最早的是开机时写的 |
 | 署名信息 | 「关于」页：构建者 Simlalsy，原著者 kirklin |
 
 安装器、模块加载、双系统等其余功能来自上游项目，详见
@@ -49,9 +50,10 @@ recovery。
 - **钥匙跟着「打开分区的那个进程」。** 从 `adb shell` 读 `/data` 下的文件会得到
   `Required key not available`：钥匙是对打开分区的那个进程放进去的，而 recovery 自己的文件管理与
   MTP 服务就是那个进程。
-- **logd 仍然起不来。** recovery 自带的 `logd` 是 32 位，且需要一个这台手机任何分区都没有的
-  MediaTek `libaed.so`，所以各程序记的日志不会被收集
-  （[§40](docs/dandelion.zh-CN.md#40-keymaster-注册上了它自己的库要找一个路径)）。
+- **日志只在内存里。** r21 起 `logd` 能跑（用已装系统的 32 位库，放在 `/skyward/lib32`，`libaed.so` 由
+  vendor 的 `libaedv.so` 顶替），但 recovery 里没有 `logcat`，要读回来得自己连 `logdr` 与 `logd` 两个
+  socket（[§41](docs/dandelion.zh-CN.md#41-logd-起来了它自己的库目录与一帧的格式)）。没有任何东西把它
+  写进文件，所以重启即失。
 
 ## 署名与许可
 

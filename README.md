@@ -29,6 +29,7 @@ recovery itself is built on the phone's stock Android 11 image.
 | Backup and restore | boot, dtbo and the vbmeta images backed up with checksums; a restore wrote back vbmeta_system, vbmeta_vendor, recovery, nvram, nvdata, nvcfg, protect1, protect2 and persist — `backup restored, all but []`; a 7.3 GiB backup (system, vendor, product, odm, system_ext, data, internal storage) restored the same way |
 | Mounting, file manager | system, vendor, product, odm and system_ext mounted from the Mount page; `/sdcard` once `/data` is decrypted |
 | ADB | root shell while the recovery runs |
+| Program logs | from r21 the recovery's `logd` runs: a 53-byte probe frame was taken, its hold grew by the entry's 42 bytes, and the dump read it back — 397 entries were held, the oldest from boot |
 | Who built it | About page: built by Simlalsy, original Skyward by kirklin |
 
 The installer, the module loader, dual boot and the rest of the recovery are the upstream
@@ -53,9 +54,11 @@ project's work; its features are documented in
 - **Keys stay with the process that opened them.** A file under `/data` read from `adb shell`
   fails with `Required key not available`: the keys are let in for the process that opened the
   partition, and the recovery's own file manager and MTP server are that process.
-- **logd stays off.** The recovery's own `logd` is 32-bit and wants a MediaTek `libaed.so` that no
-  partition of this phone carries, so what programs log is not collected
-  ([§40](docs/dandelion.md#40-the-keymaster-registers-a-path-its-own-library-looks-for)).
+- **The log is memory only.** From r21 `logd` runs — on the installed system's 32-bit libraries, kept in
+  `/skyward/lib32`, with the vendor's `libaedv.so` standing in for the `libaed.so` it names — but there
+  is no `logcat` in this ramdisk: reading it back means the `logdr` and `logd` sockets by hand
+  ([§41](docs/dandelion.md#41-logd-runs-a-folder-of-its-own-and-the-frame-a-writer-sends)). Nothing
+  writes it to a file, so a reboot takes it.
 
 ## Attribution and licence
 
