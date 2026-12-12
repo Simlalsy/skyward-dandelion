@@ -307,9 +307,9 @@ mod tests {
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
         press(&mut app, Key::Power, 0);
         assert!(app.touch(Touch::Down(0, x, y), &f, 100).is_empty());
-        assert!(app.touch(Touch::Move(0, x, y - 300.0), &f, 120).is_empty());
-        assert!(app.touch(Touch::Up(0), &f, 140).is_empty());
-        assert!(!app.display_on(), "the panel stays dark");
+        assert!(app.display_on(), "the panel lights, as it does on the phones whose own screens do");
+        let _ = app.touch(Touch::Move(0, x, y - 300.0), &f, 120);
+        let _ = app.touch(Touch::Up(0), &f, 140);
         assert_eq!(app.screen(), Screen::Home, "the tap pressed nothing");
         tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 700);
         assert_eq!(app.screen(), Screen::Settings, "a tap on the lit panel does");
