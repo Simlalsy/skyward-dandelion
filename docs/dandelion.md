@@ -1753,3 +1753,41 @@ before it stopped on a data partition it could not open. r34 reads the table
 at the moment of the action instead, and a read that falls back answers that
 the recovery's own table is in use. Nothing that erases had written: the data
 partition still held its f2fs superblock, and cache still held its files.
+
+## 48. The recovery runs the kernel the system runs
+
+A recovery image carries its own kernel, and the phone boots that one when it
+enters recovery: the kernel in the recovery partition, not the one the
+installed system runs from its boot partition. The stock recovery a build
+starts from holds the kernel of the build it came with, so a phone that has
+taken a system update runs a newer kernel than its stock recovery's.
+
+**What the older kernel cannot do.** It installs the same keys and reads back
+the files it wrote itself, but the data the installed system wrote stays
+closed: `/data/misc/vold/user_keys/de/0/version` reads `1` on the system and a
+single wrong byte (`b7`) under the stock recovery kernel, the users' files
+cannot be opened, and the page ends at `未能打开 data 分区`. Measured on
+dandelion on 2026-12-12: stock recovery kernel `4.19.127-perf`, installed
+system `4.19.325-cip137-st21-Nadeko`. Both have fscrypt; the newer one is the
+only one that names the keys the way the newer system's vold did.
+
+**The kernel is named at build time.** `skyward-pack recovery` takes an
+optional `--kernel <image>`: the kernel of that image replaces the stock
+recovery's own, and the rest of the image is built as before. The image to
+give is the one the phone holds in its boot partition, the stock `boot.img`
+or the one a system update installed (the same image a boot patch such as
+Magisk starts from).
+
+    skyward-pack recovery --stock recovery.img --kernel boot.img ...
+
+**Measured on r36 (2026-12-12).** Built with the installed system's boot
+image, `uname -a` inside the recovery read `4.19.325-cip137-st21-Nadeko` - the
+system's own kernel - and the decrypt page opened the data partition: the
+device, DE and CE keys were installed, the log said
+`/dev/block/platform/bootdevice/by-name/userdata holds f2fs at /data` and
+`the users whose own files are still closed: []`, `/data/system/users/`
+listed `0` and `0.xml`, and `de/0/version` read `1`.
+
+**Rebuild it when the system's kernel changes.** A recovery carries the kernel
+it was built with: a phone given another system, with another kernel, is given
+a recovery built from that system's boot image.

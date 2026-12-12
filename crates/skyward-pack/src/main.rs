@@ -49,6 +49,13 @@ enum Cmd {
         /// phone or a full update package holds it, ending in its AVB footer.
         #[arg(long)]
         stock: PathBuf,
+        /// An image holding the kernel to run instead of the stock recovery's
+        /// own, such as the installed system's boot partition. A recovery runs
+        /// the kernel inside its own image, so a phone whose installed system
+        /// is newer than its stock recovery decrypts its data only with the
+        /// kernel the system runs.
+        #[arg(long)]
+        kernel: Option<PathBuf>,
         /// Skyward built for the device (aarch64-linux-android).
         #[arg(long)]
         binary: PathBuf,
@@ -141,9 +148,16 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, libs, linker, out } => {
+        Cmd::Recovery { stock, kernel, binary, system_init, config, font, mono, mono_license, libs, linker, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
+            if let Some(kernel) = &kernel {
+                // The kernel travels with its own device tree inside it, so
+                // taking it whole is what makes the image run the system's
+                // own crypto: a kernel older than the installed system cannot
+                // open the data that system encrypted.
+                img.kernel = BootImage::read(kernel)?.kernel;
+            }
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
             // A stock recovery ramdisk has no third-party tree; refuse to build
             // on top of another custom recovery.

@@ -1257,3 +1257,17 @@ super 被 GPT 放大了、它内部 liblp 元数据却还记着旧容量时，�
 
 **手机自己的表够不够得着，每次现读。** 第一个带这道护栏的版本问的是一个只有"读过表"才会被置位的标志，于是一次还没读过表的开机答出"手机自己的表"，护栏就放行了：真机上恢复出厂设置真的跑了起来，卸载了 data 与 cache，随后停在一个打不开的 data 分区上。r34 改成在动作发生的那一刻现读表，读到兜底就答"用的是 recovery 自带的表"。这一次没有任何东西被写坏：data 分区的 f2fs 超级块还在，cache 的文件也还在。
 
+## 48. recovery 跑的内核就是系统跑的那个
+
+recovery 镜像自带内核，手机进 recovery 时启动的是 recovery 分区里的内核，不是已安装系统的 boot 分区里那个。构建的起点是原厂 recovery，它带的是当年那个系统的内核，所以一台升过系统的手机，系统内核比原厂 recovery 的内核新。
+
+**旧内核做不到什么。** 它同样能装密钥、也能读回自己写下的文件，但系统写下的数据一直打不开：`/data/misc/vold/user_keys/de/0/version` 在系统里读作 `1`，在原厂 recovery 内核下读成一个错误字节（`b7`），用户文件因而无法打开，页面停在「未能打开 data 分区」。2026-12-12 在 dandelion 上实测：原厂 recovery 内核 `4.19.127-perf`，已安装系统 `4.19.325-cip137-st21-Nadeko`。两者都有 fscrypt，但只有新内核按新系统 vold 的方式认这把密钥。
+
+**内核对构建时指定。** `skyward-pack recovery` 增加可选的 `--kernel <镜像>`：用该镜像里的内核替换原厂 recovery 自带的内核，其余部分照旧。要给的镜像就是手机 boot 分区里的那个——原厂 `boot.img`，或系统更新装进去的那个（也是 Magisk 这类补丁所用的同一个镜像）。
+
+    skyward-pack recovery --stock recovery.img --kernel boot.img ...
+
+**r36 实测（2026-12-12）。** 用已安装系统的 boot 镜像构建后，recovery 里 `uname -a` 读到 `4.19.325-cip137-st21-Nadeko`——就是系统自己的内核；解密页能打开 data 分区：设备密钥、DE、CE 密钥都装上了，日志为 `/dev/block/platform/bootdevice/by-name/userdata holds f2fs at /data` 与 `the users whose own files are still closed: []`，`/data/system/users/` 列出 `0` 与 `0.xml`，`de/0/version` 读作 `1`。
+
+**系统换了内核就重做。** recovery 带的是构建时的内核；手机换成另一套系统（另一个内核），就要用那套系统的 boot 镜像重新构建 recovery。
+
