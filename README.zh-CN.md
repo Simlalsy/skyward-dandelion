@@ -57,6 +57,22 @@ recovery。它跑已安装系统 boot 分区里的内核，因此能解开那套
 
 本仓库已跟上上游 **0.6.0**：文本编辑（撤销、选区、查找替换、行号）、文件管理多选与新建文件夹、带名称与备注的备份、设置里的 adb 开关、日志导出、断网续传、WLAN 记忆与网络对时、亮度曲线。
 
+## 出问题时怎么把日志发回来
+
+页面上有异常时，一条命令就能把需要的东西收齐。手机停在 Skyward recovery 里、
+电脑上有 `adb`：
+
+```
+tools\gather-logs.bat              # Windows
+./tools/gather-logs.sh             # Linux、macOS
+```
+
+它会写出 `skyward-logs-<时间>.tgz` 并打印 SHA-256：recovery 自己的日志、内核日志、
+logcat、属性、分区表、输入设备、手机自己的 fstab 与设备配置——不含任何能打开手机
+的密钥。Windows 上 `adb` 不在 PATH 时加 `-Adb C:\path\adb.exe`，多台手机时加
+`-Serial <序列号>`，想换目录用 `-OutDir <目录>`；shell 脚本对应 `-o`、`-s`，也可
+用环境变量 `ADB`。
+
 ## 已知限制
 
 - **A-only，无 A/B 槽位。** 双系统、OTA/快照合并、虚拟 A/B 与 fastbootd 在本机不可用，recovery

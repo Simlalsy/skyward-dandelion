@@ -64,6 +64,24 @@ The tree follows upstream **0.6.0**: text editing (undo, selection, find and rep
 the file manager's multi-select and new folders, named backups with notes, the adb switch in the
 settings, log export, resumable updates, the WLAN memory and network time, and the brightness curve.
 
+## Sending in the logs
+
+If a page misbehaves on your phone, one command gathers everything needed to
+look at it. With the phone sitting in Skyward's recovery and `adb` installed:
+
+```
+tools\gather-logs.bat              # Windows
+./tools/gather-logs.sh             # Linux, macOS
+```
+
+It writes `skyward-logs-<time>.tgz` beside you and prints its SHA-256: the
+recovery's own log, the kernel's, logcat, the properties, the partition table,
+the input devices, the phone's fstab and the device configuration - and
+nothing that could open the phone. On Windows pass `-Adb C:\path\adb.exe`
+where `adb` is not on PATH, `-Serial <serial>` to pick one of several phones,
+`-OutDir <dir>` to keep it elsewhere; the shell script takes `-o <dir>` and
+`-s <serial>` and reads `ADB` from the environment.
+
 ## Known limits
 
 - **A-only, no slots.** Dual boot, OTA/snapshot merging, virtual A/B and fastbootd are not available
