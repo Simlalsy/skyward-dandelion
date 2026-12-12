@@ -6,7 +6,7 @@
 
 为 **Redmi 9A / 9A Sport**（代号 `dandelion`，联发科 MT6765，A-only，720×1600）打造的可直接刷入的
 recovery，基于 [kirklin/skyward](https://github.com/kirklin/skyward)——一个从零开始用 Rust 编写的
-recovery。
+recovery。它跑已安装系统 boot 分区里的内核，因此能解开那套系统加密的数据；内核随 recovery 镜像走（[§48](docs/dandelion.zh-CN.md#48-recovery-跑的内核就是系统跑的那个)）。
 
 同一个镜像也面向 **blossom 一族**的其余成员——`angelica`、`angelican`、`angelicain`、`cattail`
 （红米 9C、9C NFC、9 Activ、Poco C3）：它按手机在内核命令行里自报的代号命名自己，页面显示的就是
@@ -17,13 +17,14 @@ recovery。
 
 ## 本机可用的功能
 
-以下均在作者的 Redmi 9A（M2006C3LI，crDroid Android 16，即 `crDroidAndroid-16.0-…-blossom-v12.0`
-构建；`f2fs` userdata 使用 FBE v1 加密）上验证。recovery 本身基于本机原生 Android 11 镜像。
+以下均在作者的 Redmi 9A（M2006C3LI，aospa_blossom Android 17；`f2fs` userdata 使用 FBE v1 加密）
+上验证。recovery 用这套系统自己的 boot 内核构建，因此它加密的数据能被打开——内核跟着 recovery
+镜像走（[§48](docs/dandelion.zh-CN.md#48-recovery-跑的内核就是系统跑的那个)）。
 
 | 功能 | 验证方式 |
 |---|---|
-| 触摸、点击唤醒、中文界面 | 15 种语言；触摸从 `/dev/input/event2` 读取 |
-| 滑动不撕裂 | 每帧画进面板没有显示的那一页帧缓冲，画完再 pan 过去；`fb0/pan` 依次为 0,0 → 0,1600 → 0,3200（r16） |
+| 触摸、点击唤醒、中文界面 | 15 种语言；触摸从面板自己的 event 节点读取（编号随内核变：原厂内核是 `event2`，系统内核是 `event3`） |
+| 滑动不撕裂 | 页面通过 DRM atomic 提交呈现（上游 0.6.0 的 surface）；旧式 `fb0` 不再被写，截图必须从显示路径取 |
 | 解密 `/data` | 从「解密」页进入（r20）：密钥服务向硬件服务目录注册成功，`/data` 挂上，机主自己的文件读得出来——一个 51,195,860 字节的文件经 MTP 从 `/sdcard` 取回，SHA-256 与原件一致 |
 | MTP 文件传输 | 写入 2 MiB 并读回，SHA-256 一致 |
 | MTP 删除 | `DeleteObject` 返回 `0x2001`，对象与文件都被移除 |
@@ -54,6 +55,8 @@ recovery。
 安装器、模块加载、双系统等其余功能来自上游项目，详见
 [kirklin/skyward](https://github.com/kirklin/skyward)。
 
+本仓库已跟上上游 **0.6.0**：文本编辑（撤销、选区、查找替换、行号）、文件管理多选与新建文件夹、带名称与备注的备份、设置里的 adb 开关、日志导出、断网续传、WLAN 记忆与网络对时、亮度曲线。
+
 ## 已知限制
 
 - **A-only，无 A/B 槽位。** 双系统、OTA/快照合并、虚拟 A/B 与 fastbootd 在本机不可用，recovery
@@ -82,5 +85,5 @@ recovery。
 **[kirklin/skyward](https://github.com/kirklin/skyward)** 由
 **[kirklin](https://github.com/kirklin)** 及其贡献者编写；本仓库保留全部上游提交及其原始作者与日期。
 
-移植改动同样以 **GPL-3.0** 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。工程记录（包括实机
+移植与上游项目均以 **AGPL-3.0-or-later** 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。工程记录（包括实机
 实测数据）在 [docs/dandelion.zh-CN.md](docs/dandelion.zh-CN.md)。

@@ -1791,3 +1791,42 @@ listed `0` and `0.xml`, and `de/0/version` read `1`.
 **Rebuild it when the system's kernel changes.** A recovery carries the kernel
 it was built with: a phone given another system, with another kernel, is given
 a recovery built from that system's boot image.
+
+## 49. Upstream 0.6.0, and what this port kept through it
+
+The port started from upstream 0.5.2 (`f1a8297`). Upstream has since released
+**0.6.0**, 26 commits bringing text editing (undo, a selection, find and
+replace, line numbers, new files, asking before leaving unsaved work), the file
+manager's multi-select and new folders, backups with a name and a note, the adb
+switch in the settings (with sideload, file transfer and fastboot working
+either way), log export (logcat, the last start's kernel records, the phone's
+details), resumable updates, the WLAN memory and network time, a brightness
+curve that follows what the eye reads, and the charge an install needs.
+
+**The merge.** 103 files changed, 12 of them conflicted in 17 hunks, all where
+this port had changed the same ground upstream rebuilt. Each was resolved with
+upstream's version as the base and the port's work put back:
+
+- the super page, now drawn with upstream's `Line`-carrying text fields rather
+  than `String` ones, so typing, the cursor and the keyboard work as they do
+  everywhere else;
+- the guard that refuses erasing from the recovery's own table, the mount
+  without an fsck program, and the data page for a partition with no
+  filesystem;
+- `--kernel`, the recovery built on the installed system's kernel (§48);
+- the A-only slot fallback in backup and restore: upstream now requires an A/B
+  phone there, this phone has one slot;
+- Keymaster 4.0 HIDL beside upstream's KeyMint: this phone's key service is the
+  older kind, so `KeyMint::open` keeps taking the hardware driver;
+- the MediaTek `mtp.gs0` path in `mtp.rc`, kept beside the functionfs one the
+  new adb switch writes;
+- the README, which for this repository is the port's own document.
+
+**Presenting the pages changed underfoot.** Upstream draws through DRM atomic
+commits now (`KmsSurface`), not the legacy framebuffer. The display is the
+same; a screenshot read out of `/dev/graphics/fb0` is not: it holds what an
+earlier boot left there, so the page, not the file, is the truth.
+
+**Licence.** Upstream relicensed to **AGPL-3.0-or-later** (commit `891ab61`),
+so the port is under it too: `Cargo.toml` gives `AGPL-3.0-or-later`, `LICENSE`
+is the AGPL, and a release points at its source.

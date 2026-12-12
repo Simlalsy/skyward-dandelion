@@ -6,7 +6,8 @@
 
 A ready-to-flash recovery for the **Redmi 9A / 9A Sport** (`dandelion`, MediaTek MT6765, A-only,
 720×1600), built on [kirklin/skyward](https://github.com/kirklin/skyward) — a recovery written in
-Rust from scratch.
+Rust from scratch. It runs the kernel of the installed system's boot partition, so it opens the data
+that system encrypted; see [?48](docs/dandelion.md#48-the-recovery-runs-the-kernel-the-system-runs).
 
 The same image is offered for the rest of the **blossom family** — `angelica`, `angelican`,
 `angelicain`, `cattail` (Redmi 9C, 9C NFC, 9 Activ, Poco C3): it calls itself by the name the phone
@@ -18,14 +19,14 @@ reports on its kernel command line, so the pages name the member the image is ru
 
 ## What works on this phone
 
-Verified on the author's Redmi 9A (M2006C3LI) running crDroid on Android 16 (the
-`crDroidAndroid-16.0-…-blossom-v12.0` build), with `f2fs` userdata encrypted by FBE v1. The
-recovery itself is built on the phone's stock Android 11 image.
+Verified on the author's Redmi 9A (M2006C3LI) running aospa_blossom on Android 17, with `f2fs`
+userdata encrypted by FBE v1. The recovery is built on that system's own boot kernel, so the data it
+encrypted opens; the kernel travels in the recovery image ([§48](docs/dandelion.md#48-the-recovery-runs-the-kernel-the-system-runs)).
 
 | What | How it was verified |
 |---|---|
-| Touch screen, tap-to-wake, Chinese UI | 15 languages; touch read from `/dev/input/event2` |
-| Scrolling without tearing | frames are drawn into a framebuffer page the panel is not showing and panned on afterwards; `fb0/pan` cycles 0,0 → 0,1600 → 0,3200 (r16) |
+| Touch screen, tap-to-wake, Chinese UI | 15 languages; touch read from the panel's own event node (its number follows the kernel: `event2` on the stock kernel, `event3` on the system's) |
+| Scrolling without tearing | the pages are presented through DRM atomic commits (upstream 0.6.0's surface); the legacy `fb0` is no longer written, so a screenshot has to come from the display path |
 | Decrypting `/data` | from the Decrypt page (r20): the key service registers with the hardware service directory, `/data` mounts, and the owner's files read as they are — a 51,195,860-byte file came off `/sdcard` over MTP with a matching SHA-256 |
 | File transfer over MTP | 2 MiB written and read back with a matching SHA-256 |
 | Deleting over MTP | `DeleteObject` answered `0x2001`; the object and its file went |
@@ -59,6 +60,10 @@ The installer, the module loader, dual boot and the rest of the recovery are the
 project's work; its features are documented in
 [kirklin/skyward](https://github.com/kirklin/skyward).
 
+The tree follows upstream **0.6.0**: text editing (undo, selection, find and replace, line numbers),
+the file manager's multi-select and new folders, named backups with notes, the adb switch in the
+settings, log export, resumable updates, the WLAN memory and network time, and the brightness curve.
+
 ## Known limits
 
 - **A-only, no slots.** Dual boot, OTA/snapshot merging, virtual A/B and fastbootd are not available
@@ -91,6 +96,6 @@ The port is built by **[Simlalsy](https://github.com/Simlalsy)**. The original p
 **[kirklin](https://github.com/kirklin)** and its contributors; every upstream commit is kept here
 with its original author and date.
 
-The port's changes are released under the same **GPL-3.0** licence — see [LICENSE](LICENSE) and
-[NOTICE](NOTICE). The engineering record, including what was measured on hardware, is in
+The port and the upstream project are released under the **AGPL-3.0-or-later** licence — see
+[LICENSE](LICENSE) and [NOTICE](NOTICE). The engineering record, including what was measured on hardware, is in
 [docs/dandelion.md](docs/dandelion.md).
