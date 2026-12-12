@@ -1840,9 +1840,11 @@ page opened data (`the users whose own files are still closed: []`), and the
 About page reads `Skyward 0.6.0` on `4.19.325-cip137-st21-Nadeko`.
 
 **Settings on this phone.** 0.6.0 keeps the settings and the WLAN networks on
-`/metadata`, which upstream expects to be formatted. This phone's `metadata`
-partition (`mmcblk0p14`, 32 MiB) is empty: its own system mounts `/metadata`
-from `md_udc` (`mmcblk0p13`) instead, and nothing sets the other one up.
-Formatted once as ext4 (`mkfs.ext4 -F -m 0 -L metadata`), the home page's
-"settings could not be read" row goes away and the log reads
-`the settings are kept`.
+`/metadata`. Read early in a boot, before the phone's own table is mounted,
+`settings.rs` mounts `by-name/metadata` itself; this phone's `metadata`
+partition (`mmcblk0p14`, 32 MiB) was empty, so that read failed and the home
+page said the settings could not be read. Formatted once as ext4
+(`mkfs.ext4 -F -m 0 -L metadata`), the early read works, and the files end up
+on the `/metadata` the recovery mounts from the phone's own table - here
+`md_udc` (`mmcblk0p13`), which is the partition that system uses. The settings
+then survive restarts (`/metadata/skyward/settings.json`, `networks.json`).
