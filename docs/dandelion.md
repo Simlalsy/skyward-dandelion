@@ -1831,7 +1831,7 @@ earlier boot left there, so the page, not the file, is the truth.
 so the port is under it too: `Cargo.toml` gives `AGPL-3.0-or-later`, `LICENSE`
 is the AGPL, and a release points at its source.
 
-**Measured on r38 (2026-12-12).** The merged build boots on the installed
+**Measured on the r39 image (2026-12-12; byte for byte the r38 build).** The merged build boots on the installed
 system's kernel and its pages draw. This phone's display driver takes no
 atomic modesetting - `enable atomic modesetting: Invalid argument` stopped the
 first build (r37) - so `Display::open` falls back to the framebuffer backend
