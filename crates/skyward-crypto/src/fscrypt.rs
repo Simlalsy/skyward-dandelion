@@ -100,16 +100,45 @@ fn add_key_v2(mount: &Path, raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES
 /// descriptor — the first eight bytes of the double SHA-512 of the key —
 /// under each filesystem's prefix. The payload is a struct fscrypt_key, not
 /// the bare key.
-#[cfg(target_os = "android")]
-fn add_key_v1(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+/// Whether the phone names every key it stores by the half of the key that
+/// stays across starts. A key whose second half is made anew at each start
+/// is named by the first half only; a phone that keeps its keys that way
+/// names the user keys the same, so the answer found for one key is used
+/// for all of them.
+static NAMED_BY_FIRST_HALF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say which part of a key the phone names the older kind by.
+pub fn name_by_first_half(on: bool) {
+    NAMED_BY_FIRST_HALF.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the phone names the older kind of key by its first half.
+pub fn named_by_first_half() -> bool {
+    NAMED_BY_FIRST_HALF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The name the older kind of policy gives a key: the first eight bytes of
+/// the double SHA-512 of the key, or of its first half where the phone names
+/// a key by the half that stays.
+pub fn descriptor_v1(raw: &[u8], first_half: bool) -> [u8; 8] {
     use sha2::{Digest, Sha512};
-    use std::ffi::CString;
-    // A wrapped key's second half changes each boot, so only the first half
-    // is hashed, as vold does.
-    let hashed = if wrapped { &raw[..raw.len() / 2] } else { raw };
+    let hashed = match first_half {
+        true => &raw[..raw.len() / 2],
+        false => raw,
+    };
     let twice = Sha512::digest(Sha512::digest(hashed));
     let mut descriptor = [0u8; 8];
     descriptor.copy_from_slice(&twice[..8]);
+    descriptor
+}
+
+#[cfg(target_os = "android")]
+fn add_key_v1(raw: &[u8], wrapped: bool) -> Result<[u8; NAME_BYTES]> {
+    use std::ffi::CString;
+    // A wrapped key's second half changes each boot, so only the first half
+    // is hashed, as vold does; where the phone names every key that way, the
+    // same rule is used for the user keys.
+    let descriptor = descriptor_v1(raw, wrapped || named_by_first_half());
 
     // struct fscrypt_key: a mode, the raw key padded to its largest size,
     // and the size.
@@ -251,6 +280,26 @@ pub fn recorded_name(path: &Path) -> Result<[u8; NAME_BYTES]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both hashes are checked against SHA-512 taken outside this code, so a
+    /// change to the halving or the doubling of the hash shows up here.
+    #[test]
+    fn a_key_is_named_by_the_whole_of_it_or_by_the_half_that_stays() {
+        let key: Vec<u8> = (0..64).collect();
+        assert_eq!(hex::encode(descriptor_v1(&key, false)), "04334e23057a6e2d");
+        assert_eq!(hex::encode(descriptor_v1(&key, true)), "572b248e70045051");
+    }
+
+    /// The rule is off until a phone's own reference says otherwise, and it
+    /// stays where it is put for the rest of the run.
+    #[test]
+    fn the_way_the_phone_names_a_key_is_not_assumed() {
+        assert!(!named_by_first_half());
+        name_by_first_half(true);
+        assert!(named_by_first_half());
+        name_by_first_half(false);
+        assert!(!named_by_first_half());
+    }
 
     #[test]
     fn a_phone_says_whether_the_hardware_holds_the_keys() {

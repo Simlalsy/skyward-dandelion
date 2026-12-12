@@ -348,10 +348,22 @@ fn open_shared(service: &KeyMint) -> Result<[u8; crate::fscrypt::NAME_BYTES]> {
     let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
     let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
     let raw = hardware_key(service, Path::new(SHARED_KEY), wrapped)?;
+    let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
+    // The older kind of key is named by a hash of it, and a phone that keeps
+    // a key whose second half is made anew at each start names it by the half
+    // that stays. Which the phone did is read off the reference it recorded,
+    // before the key goes in: the name worked out on this side has to be the
+    // name the files go by, or they read as scrambled.
+    if !wrapped {
+        let whole = crate::fscrypt::descriptor_v1(&raw, false);
+        let half = crate::fscrypt::descriptor_v1(&raw, true);
+        if !recorded.starts_with(&whole) && recorded.starts_with(&half) {
+            crate::fscrypt::name_by_first_half(true);
+        }
+    }
     // Which kind of key the filesystem takes is told by the phone's table, and
     // not by the partition: it is not mounted yet when its key goes in.
     let name = install(&raw, wrapped)?;
-    let recorded = crate::fscrypt::recorded_name(Path::new(SHARED_NAME))?;
     // What the phone's key service gave, and what the phone says the key's
     // reference is, so the derivation between them can be read off the phone.
     let _ = std::fs::write(
