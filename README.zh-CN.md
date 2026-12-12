@@ -69,6 +69,7 @@ recovery。它跑已安装系统 boot 分区里的内核，因此能解开那套
   Explorer 自己的列显示文件的真实大小。
 - **sideload 需要滑一下。** 用 `adb sideload` 刷带安装脚本的 zip 时，手机会停在确认页；在这之前电脑端
   不再输出任何内容，滑动之后脚本执行到 `Ran { wipe_cache: false }`。
+- **设置存在 `/metadata` 上。** 上游把设置与已连的 WLAN 网络存在这里；本机的 `metadata` 分区（`mmcblk0p14`）原本是空的，已按 ext4 格式化一次给 recovery 用（系统自己是从 `md_udc` 挂 `/metadata`）。未格式化时首页会显示「未能读取设置」，并按默认值运行。
 - **未实际测试。** OTG U 盘与 microSD 卡（手头没有硬件）。
 - **钥匙跟着「打开分区的那个进程」。** 从 `adb shell` 读 `/data` 下的文件会得到
   `Required key not available`：钥匙是对打开分区的那个进程放进去的，而 recovery 自己的文件管理与

@@ -1289,3 +1289,7 @@ recovery 镜像自带内核，手机进 recovery 时启动的是 recovery 分区
 
 **许可证。** 上游改为 **AGPL-3.0-or-later**（提交 `891ab61`），本移植随之：`Cargo.toml` 写 `AGPL-3.0-or-later`，`LICENSE` 是 AGPL，发布页指向源码。
 
+**r38 实测（2026-12-12）。** 合并后的版本在已安装系统的内核上启动，页面能画出来。本机的显示驱动不支持 atomic modesetting——第一个版本（r37）停在 `enable atomic modesetting: Invalid argument`——于是 `Display::open` 退到上游与 KMS 并存的那套帧缓冲后端。退过去以后：首页正常绘制，解密页打开了 data（`the users whose own files are still closed: []`），「全部参数与信息」页显示 `Skyward 0.6.0` 与 `4.19.325-cip137-st21-Nadeko`。
+
+**本机的设置存储。** 0.6.0 把设置与 WLAN 网络存在 `/metadata`，上游假定它已经格式化。本机的 `metadata` 分区（`mmcblk0p14`，32 MiB）是空的：系统自己是从 `md_udc`（`mmcblk0p13`）挂 `/metadata`，而这一块没人初始化。用 ext4 格式化一次（`mkfs.ext4 -F -m 0 -L metadata`）之后，首页那条「未能读取设置」消失，日志读作 `the settings are kept`。
+

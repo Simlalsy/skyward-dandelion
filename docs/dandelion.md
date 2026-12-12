@@ -1830,3 +1830,19 @@ earlier boot left there, so the page, not the file, is the truth.
 **Licence.** Upstream relicensed to **AGPL-3.0-or-later** (commit `891ab61`),
 so the port is under it too: `Cargo.toml` gives `AGPL-3.0-or-later`, `LICENSE`
 is the AGPL, and a release points at its source.
+
+**Measured on r38 (2026-12-12).** The merged build boots on the installed
+system's kernel and its pages draw. This phone's display driver takes no
+atomic modesetting - `enable atomic modesetting: Invalid argument` stopped the
+first build (r37) - so `Display::open` falls back to the framebuffer backend
+upstream keeps beside the KMS one. With that, the home page drew, the decrypt
+page opened data (`the users whose own files are still closed: []`), and the
+About page reads `Skyward 0.6.0` on `4.19.325-cip137-st21-Nadeko`.
+
+**Settings on this phone.** 0.6.0 keeps the settings and the WLAN networks on
+`/metadata`, which upstream expects to be formatted. This phone's `metadata`
+partition (`mmcblk0p14`, 32 MiB) is empty: its own system mounts `/metadata`
+from `md_udc` (`mmcblk0p13`) instead, and nothing sets the other one up.
+Formatted once as ext4 (`mkfs.ext4 -F -m 0 -L metadata`), the home page's
+"settings could not be read" row goes away and the log reads
+`the settings are kept`.

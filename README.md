@@ -78,6 +78,7 @@ settings, log export, resumable updates, the WLAN memory and network time, and t
 - **Sideload needs a swipe.** `adb sideload` of a zip with an install script stops at the phone's
   confirmation page; the computer prints nothing more until the slider is dragged, after which the
   script runs to `Ran { wipe_cache: false }`.
+- **Settings live on `/metadata`.** Upstream keeps the settings and the joined WLAN networks there; this phone's `metadata` partition (`mmcblk0p14`) came empty and is formatted once as ext4 for it (its own system mounts `/metadata` from `md_udc` instead). Unformatted, the home page says the settings could not be read and defaults are used.
 - **Not exercised.** OTG drives and microSD cards (no hardware at hand).
 - **Keys stay with the process that opened them.** A file under `/data` read from `adb shell`
   fails with `Required key not available`: the keys are let in for the process that opened the

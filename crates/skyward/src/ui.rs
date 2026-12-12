@@ -45,8 +45,8 @@ use skyward_ui::app::{
 };
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::settings::{Keeper, Kept};
-use skyward_ui::surface::kms::KmsSurface;
-use skyward_ui::{Canvas, Fonts, Lang, Surface};
+use skyward_ui::surface::Display;
+use skyward_ui::{Canvas, Fonts, Lang};
 use skyward_vab::{Merge, Standing};
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -1327,7 +1327,7 @@ struct Pages<'a> {
     info: skyward_info::DeviceInfo,
     unread: Untaken,
     fonts: Fonts,
-    surface: KmsSurface,
+    surface: Display,
     /// The frame last drawn.
     screen: Canvas,
     inputs: Inputs,
@@ -1470,7 +1470,7 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let mut surface = Display::open()?;
         let (w, h) = surface.size();
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
@@ -3568,6 +3568,29 @@ impl Pages<'_> {
     }
 }
 
+/// Whether the data partition holds no filesystem this recovery knows.
+///
+/// A resize empties the start of the partitions it moves, and that is exactly
+/// where both of the filesystems this phone uses keep their superblock, so
+/// the mount that follows fails with words that say nothing to a reader.
+/// Reading the two magics tells "there is no filesystem here" apart from
+/// "there is one and it would not open".
+fn data_has_no_filesystem() -> bool {
+    use std::os::unix::fs::FileExt;
+
+    let Ok(partition) = std::fs::File::open("/dev/block/by-name/userdata") else {
+        return false;
+    };
+    let mut head = [0u8; 8192];
+    if partition.read_exact_at(&mut head, 0).is_err() {
+        return false;
+    }
+    // f2fs writes its magic a kilobyte in, ext4 its own a kilobyte in.
+    let f2fs = head.get(1024..1028) == Some(&[0x10, 0x20, 0xF5, 0xF2]);
+    let ext4 = head.get(0x438..0x43A) == Some(&[0x53, 0xEF]);
+    !f2fs && !ext4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3604,27 +3627,4 @@ mod tests {
         assert_eq!(names_in(&one), ["device.txt", "kernel.log"], "only what is chosen, with the phone's details");
         fs::remove_dir_all(&into).unwrap();
     }
-}
-
-/// Whether the data partition holds no filesystem this recovery knows.
-///
-/// A resize empties the start of the partitions it moves, and that is exactly
-/// where both of the filesystems this phone uses keep their superblock, so
-/// the mount that follows fails with words that say nothing to a reader.
-/// Reading the two magics tells "there is no filesystem here" apart from
-/// "there is one and it would not open".
-fn data_has_no_filesystem() -> bool {
-    use std::os::unix::fs::FileExt;
-
-    let Ok(partition) = std::fs::File::open("/dev/block/by-name/userdata") else {
-        return false;
-    };
-    let mut head = [0u8; 8192];
-    if partition.read_exact_at(&mut head, 0).is_err() {
-        return false;
-    }
-    // f2fs writes its magic a kilobyte in, ext4 its own a kilobyte in.
-    let f2fs = head.get(1024..1028) == Some(&[0x10, 0x20, 0xF5, 0xF2]);
-    let ext4 = head.get(0x438..0x43A) == Some(&[0x53, 0xEF]);
-    !f2fs && !ext4
 }
