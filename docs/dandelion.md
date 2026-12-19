@@ -1863,3 +1863,51 @@ The same recovery image was then built for a phone whose installed system is Bli
 **A user who set no credential has no synthetic password on Android 13.** On this Bliss install `dumpsys lock_settings` reads `User 0 … CredentialType: None` and `/data/system_de/0/spblob` does not exist. vold stores that user's CE key in `/data/misc/vold/user_keys/ce/0/current` the way it stores the DE key: `stretching` is `nopassword`, a keymaster blob is present, and `retrieveKey` unwraps it with the key service alone (`usesKeystore()` is true for an empty secret and `stretchSecret` makes the stretched secret empty). Skyward had assumed a protector (blob and synthetic password) for every user without a lock. Now, before looking for a protector, `open_without_credential` looks at the user's CE key directories (vold's names: those beginning with c, newest first). A key whose `stretching` is `nopassword` and that has a keymaster blob is unwrapped with the hardware (`StoredKey::unwrap(Unwrap::Hardware)`), wrapped again for this boot where the mode asks it, and installed. A key kept behind a credential falls through to the synthetic-password path as before.
 
 **Measured on r47 (2026-12-19).** `skyward data` prints `every user's own files can be read`; the decrypt page says 「data 分区已解密」 and the kernel log reads `the users whose own files are still closed: []`. File manager lists /data in plain text (`adb`, `anr`, `apex`, `app`, …). The earlier path is unchanged: on aospa 17 and crDroid 16 the keys have no stretching file, so `without_password()` is false and the protector path is taken.
+
+## 51. One package for every kernel: the image is chosen while flashing
+
+A recovery runs the kernel inside its own image, and on this phone the fscrypt
+of that kernel decides whether the data of the installed system opens (§48,
+§50). 4.19.127-perf (the original system, Bliss 13) and the newer 4.19.325
+(aospa 17, crDroid 16) open their own system's data and not the other's. One
+kernel cannot serve both, and neither phone kernel is built with KEXEC.
+
+What one flashable archive can do instead is carry one image per kernel and
+choose while it is flashed. `tools/universal/make_kit.py` packs it out of the
+images already built:
+
+    python3 tools/universal/make_kit.py --out skyward-dandelion-universal-flashable.zip \
+        --image skyward-dandelion-recovery-r47.img \
+        --image skyward-dandelion-recovery-r39.img
+
+The script reads the Linux banner from each image's own compressed kernel and
+names the image after it. The archive gets `images/kernels.txt` listing
+`kernel image` on each line, the images themselves, and the update-binary in
+`tools/universal/update-binary`.
+
+That update-binary reads the installed system's kernel from its boot
+partition: `dd if=/dev/block/by-name/boot bs=2048 skip=1 | gunzip -dc |
+strings | grep '^Linux version ' | grep -v '%s' | head -n 1`, and takes the
+word after `Linux version`. (Newer kernels also carry the format string
+`Linux version %s`; that line is skipped.) From `images/kernels.txt` it takes
+the image named for that kernel, unpacks just that image, writes it to the
+recovery partition and reads back the size. A kernel no image is named for is
+refused and nothing is written. The choice is made from the boot partition,
+not from the running recovery's own kernel.
+
+Measured on the phone (2026-12-19): in r47 with Bliss 13 installed (boot
+partition banner `4.19.127-perf-g7288046673d5`), the universal update-binary
+took the r47 image; the recovery partition read back SHA-256
+`71c24f40f7fe5d22ff0d94253a99625ef181b223715afc4e6753d4337a455c42`, r47's
+own. With the boot read from `boot-stock-aospa17.img`'s
+`4.19.325-cip137-st21-Nadeko`, it took the r39 image; the partition read back
+`effba0aa3f373dc4dd5bf122db8e5f5d935aa77d12d7ce794f9b60926ac07ca0`, r39's
+own. The normal path again put r47 back.
+
+The archive is `skyward-dandelion-universal-flashable.zip` (89,670,853 bytes,
+SHA-256 `455ff19cc0168391725a2950b86efe7dc34a6864b7710e3bc23717c17da955b2`):
+r47 (built on `4.19.127-perf-g7288046673d5`, the image of r13) and r39 (built
+on `4.19.325-cip137-st21-Nadeko`, the image of r12). A system needs the
+kernel it was verified with; for a kernel not in `images/kernels.txt`, build
+an image with `skyward-pack recovery --kernel <boot.img>` (§48) and pack the
+kit again.

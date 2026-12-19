@@ -1307,3 +1307,21 @@ recovery 镜像自带内核，手机进 recovery 时启动的是 recovery 分区
 **Android 13 上没有设凭据的用户没有合成密码。** 这台 Bliss 上 `dumpsys lock_settings` 读到 `User 0 … CredentialType: None`，`/data/system_de/0/spblob` 不存在。vold 把这个用户的 CE 密钥存在 `/data/misc/vold/user_keys/ce/0/current`，存法跟 DE 密钥一样：`stretching` 是 `nopassword`，有 keymaster blob，`retrieveKey` 只靠密钥服务解封（空 secret 时 `usesKeystore()` 为真，`stretchSecret` 把拉伸后的 secret 置空）。Skyward 原以为每个没设锁屏的用户都有一个 protector（blob 加合成密码）。现在 `open_without_credential` 先在用户的 CE 密钥目录（vold 的命名：以 c 开头，名字新的在前）里找：`stretching` 为 `nopassword` 且有 keymaster blob 的密钥，就用硬件解封（`StoredKey::unwrap(Unwrap::Hardware)`），模式要求时再包一次成本次启动的形态，然后安装。被凭据保管的密钥照旧落到合成密码那条路。
 
 **r47 实测（2026-12-19）。** `skyward data` 输出 `every user's own files can be read`；解密页显示「data 分区已解密」，内核日志为 `the users whose own files are still closed: []`；文件管理里 /data 是明文（`adb`、`anr`、`apex`、`app`…）。原来的路径不受影响：aospa 17 与 crDroid 16 的密钥没有 stretching 文件，`without_password()` 为假，仍走 protector 路径。
+
+## 51. 一个包适配不同内核：刷入时选镜像
+
+recovery 跑的永远是它自己镜像里的内核；在这台机上，那个内核的 fscrypt 决定了能否解开已安装系统的数据（§48、§50）。4.19.127-perf（原厂系统、Bliss 13）与较新的 4.19.325（aospa 17、crDroid 16）各自只能解自己系统的数据，解不开对方的；一个内核不能同时服务两家，而两个内核都没有编 KEXEC。
+
+一个刷机包能做的是：每个内核各带一份镜像，刷入时再选。`tools/universal/make_kit.py` 把已经建好的镜像打成这样的包：
+
+    python3 tools/universal/make_kit.py --out skyward-dandelion-universal-flashable.zip \
+        --image skyward-dandelion-recovery-r47.img \
+        --image skyward-dandelion-recovery-r39.img
+
+脚本从每个镜像自己的压缩内核里读 Linux banner，并按它给镜像命名；包里因此有一份 `images/kernels.txt`（每行「内核 镜像」）、这些镜像，以及来自 `tools/universal/update-binary` 的刷入脚本。
+
+这份 update-binary 从 boot 分区读已安装系统的内核：`dd if=/dev/block/by-name/boot bs=2048 skip=1 | gunzip -dc | strings | grep '^Linux version ' | grep -v '%s' | head -n 1`，取 `Linux version` 后面那个词。（较新的内核还带一个格式串 `Linux version %s`，跳过那一行。）它按这个内核从 `images/kernels.txt` 取出对应的镜像，只解压这一张，写进 recovery 分区并回读大小。没有对应镜像的内核会被拒绝，什么都不写。这个选择只看 boot 分区，不看正在运行的 recovery 用的是哪个内核。
+
+真机实测（2026-12-19）：在 r47 里、装有 Bliss 13 时（boot 分区 banner 为 `4.19.127-perf-g7288046673d5`），通用 update-binary 取的是 r47 镜像；recovery 分区回读的 SHA-256 是 `71c24f40f7fe5d22ff0d94253a99625ef181b223715afc4e6753d4337a455c42`（r47 自己的）。把 boot 改从 `boot-stock-aospa17.img` 的 `4.19.325-cip137-st21-Nadeko` 读，取的是 r39 镜像；回读 `effba0aa3f373dc4dd5bf122db8e5f5d935aa77d12d7ce794f9b60926ac07ca0`（r39 自己的）。再走一次正常路径就换回 r47。
+
+这个包是 `skyward-dandelion-universal-flashable.zip`（89,670,853 字节，SHA-256 `455ff19cc0168391725a2950b86efe7dc34a6864b7710e3bc23717c17da955b2`）：r47（建在 `4.19.127-perf-g7288046673d5` 上，r13 的镜像）和 r39（建在 `4.19.325-cip137-st21-Nadeko` 上，r12 的镜像）。系统要对应它验证过的内核；`images/kernels.txt` 里没有的内核，用 `skyward-pack recovery --kernel <boot.img>` 重新建一份镜像再加进来（§48）。
