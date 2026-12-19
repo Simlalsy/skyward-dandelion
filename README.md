@@ -4,10 +4,15 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+> [!WARNING]
+> **For AOSP-style custom ROMs built for the blossom family only. Never flash on 32-bit systems or on the stock MIUI system — it will bootloop, and you do so at your own risk.**
+>
+> 仅限 blossom 构建的类原生系统使用；32 位系统以及原版 MIUI 系统禁止刷入，否则会导致无限重启，后果自负！
+
 A ready-to-flash recovery for the **Redmi 9A / 9A Sport** (`dandelion`, MediaTek MT6765, A-only,
 720×1600), built on [kirklin/skyward](https://github.com/kirklin/skyward) — a recovery written in
 Rust from scratch. It runs the kernel of the installed system's boot partition, so it opens the data
-that system encrypted; see [?48](docs/dandelion.md#48-the-recovery-runs-the-kernel-the-system-runs).
+that system encrypted; see [§48](docs/dandelion.md#48-the-recovery-runs-the-kernel-the-system-runs).
 
 The same image is offered for the rest of the **blossom family** — `angelica`, `angelican`,
 `angelicain`, `cattail` (Redmi 9C, 9C NFC, 9 Activ, Poco C3): it calls itself by the name the phone

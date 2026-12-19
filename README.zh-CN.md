@@ -4,6 +4,11 @@
 
 [English](README.md) | **简体中文**
 
+> [!WARNING]
+> **仅限 blossom 构建的类原生系统使用；32 位系统以及原版 MIUI 系统禁止刷入，否则会导致无限重启，后果自负！**
+>
+> For AOSP-style custom ROMs built for the blossom family only. Never flash on 32-bit systems or on the stock MIUI system — it will bootloop, and you do so at your own risk.
+
 为 **Redmi 9A / 9A Sport**（代号 `dandelion`，联发科 MT6765，A-only，720×1600）打造的可直接刷入的
 recovery，基于 [kirklin/skyward](https://github.com/kirklin/skyward)——一个从零开始用 Rust 编写的
 recovery。它跑已安装系统 boot 分区里的内核，因此能解开那套系统加密的数据；内核随 recovery 镜像走（[§48](docs/dandelion.zh-CN.md#48-recovery-跑的内核就是系统跑的那个)）。
