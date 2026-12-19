@@ -1293,3 +1293,17 @@ recovery 镜像自带内核，手机进 recovery 时启动的是 recovery 分区
 
 **本机的设置存储。** 0.6.0 把设置与 WLAN 网络存在 `/metadata`。开机很早、手机自己的分区表还没挂上时，`settings.rs` 会自己挂 `by-name/metadata`；本机这个分区（`mmcblk0p14`，32 MiB）是空的，于是那次读取失败，首页提示「未能读取设置」。用 ext4 格式化一次（`mkfs.ext4 -F -m 0 -L metadata`）后早期读取成功；而实际文件落在 recovery 按手机自己的表挂上的 `/metadata`——本机是 `md_udc`（`mmcblk0p13`），也就是那套系统自己在用的分区。设置因此能跨重启保留（`/metadata/skyward/settings.json`、`networks.json`）。
 
+
+## 50. Bliss 13（Android 13）：服务、密钥，以及没有凭据的用户
+
+同一份 recovery 随后拿来构建给一台装有 Bliss 13（blossom，2024-06-17 版）的手机。它的内核是较旧的 `4.19.127-perf-g7288046673d5`。构建必须用系统自己的内核（§48）：用 aospa 17 的内核时，设备密钥与 DE 密钥都能装上、名字也对，但系统写下的文件读回来全是乱码（`de/0/version` 是 `0x91` 而不是 `1`）。改用 Bliss 的 boot 镜像内核构建（`skyward-pack recovery --kernel bliss-boot.img`）后，同样的密钥就解开了。
+
+**旧系统把服务放在别处。**
+- Bliss 把 `hwservicemanager` 放在 system 镜像里（`/mnt/system/system/bin/hwservicemanager`，它的脚本里叫 `/system/bin/hwservicemanager`），而不是 aospa 17 的 system_ext。`[[service]]` 现在有 `elsewhere = [...]`：按顺序取第一个有文件的路径作为真正启动的程序（`Service::located`），都没有时错误信息仍报配置里的路径。
+- system 镜像挂在 /mnt/system，是一棵树，`system/` 目录才是系统所说的 /system；`keys::read` 把它放在其它分区之后读，那里的脚本才能叫出服务名。
+- Bliss 的 linker 先到 `.../lib64/bootstrap` 找系统程序的库，系统库是指向 `/apex/<name>` 的链接。目录型 bundle（`com.android.runtime` 是目录，不是 .apex 文件）现在也在 /apex 下建链接，让这些链接能解析。
+- Android 13 会在密钥旁写一个 `stretching` 文件：`nopassword` 是只由密钥服务保管，`none` 是由未拉伸的 secret 保管。两种现在都读。
+
+**Android 13 上没有设凭据的用户没有合成密码。** 这台 Bliss 上 `dumpsys lock_settings` 读到 `User 0 … CredentialType: None`，`/data/system_de/0/spblob` 不存在。vold 把这个用户的 CE 密钥存在 `/data/misc/vold/user_keys/ce/0/current`，存法跟 DE 密钥一样：`stretching` 是 `nopassword`，有 keymaster blob，`retrieveKey` 只靠密钥服务解封（空 secret 时 `usesKeystore()` 为真，`stretchSecret` 把拉伸后的 secret 置空）。Skyward 原以为每个没设锁屏的用户都有一个 protector（blob 加合成密码）。现在 `open_without_credential` 先在用户的 CE 密钥目录（vold 的命名：以 c 开头，名字新的在前）里找：`stretching` 为 `nopassword` 且有 keymaster blob 的密钥，就用硬件解封（`StoredKey::unwrap(Unwrap::Hardware)`），模式要求时再包一次成本次启动的形态，然后安装。被凭据保管的密钥照旧落到合成密码那条路。
+
+**r47 实测（2026-12-19）。** `skyward data` 输出 `every user's own files can be read`；解密页显示「data 分区已解密」，内核日志为 `the users whose own files are still closed: []`；文件管理里 /data 是明文（`adb`、`anr`、`apex`、`app`…）。原来的路径不受影响：aospa 17 与 crDroid 16 的密钥没有 stretching 文件，`without_password()` 为假，仍走 protector 路径。

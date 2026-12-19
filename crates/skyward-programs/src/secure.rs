@@ -429,6 +429,7 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
         args: program.args.clone(),
         libraries: libraries_of(&program.path, phone.bundle.as_deref()),
         also_at: Vec::new(),
+        elsewhere: Vec::new(),
         oneshot: false,
         ready_property,
         ready_service,

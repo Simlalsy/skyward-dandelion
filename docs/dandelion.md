@@ -1848,3 +1848,18 @@ page said the settings could not be read. Formatted once as ext4
 on the `/metadata` the recovery mounts from the phone's own table - here
 `md_udc` (`mmcblk0p13`), which is the partition that system uses. The settings
 then survive restarts (`/metadata/skyward/settings.json`, `networks.json`).
+
+## 50. Bliss 13 (Android 13): the services, the keys, and a user without a credential
+
+The same recovery image was then built for a phone whose installed system is Bliss 13 (the blossom build of 2024-06-17) instead of aospa 17. Its kernel is the older `4.19.127-perf-g7288046673d5`. The system's own kernel is the one a build must use (§48): with the aospa 17 kernel the device and DE keys installed and carried the right names, yet every file the system had written read back scrambled (`de/0/version` was `0x91` instead of `1`). Built from the Bliss boot image's kernel (`skyward-pack recovery --kernel bliss-boot.img`), the same keys decrypt.
+
+**Where an older system keeps its services.**
+
+- Bliss keeps `hwservicemanager` in the system image (`/mnt/system/system/bin/hwservicemanager`, which its scripts call `/system/bin/hwservicemanager`) rather than on system_ext as aospa 17 does. `[[service]]` now takes `elsewhere = [...]`: the first of the places that holds a file is the program started (`Service::located`), while the path given is still named in errors.
+- The system image is mounted at /mnt/system as a tree where the `system/` directory is what the system calls /system; `keys::read` reads it after the other partitions so the scripts there name the services.
+- Bliss's linker takes a system program's libraries from `.../lib64/bootstrap` first, and its libraries are links through `/apex/<name>`. Directory bundles (`com.android.runtime` is a directory, not an .apex file) are linked under /apex so those links resolve.
+- Android 13 writes a `stretching` file beside a key: `nopassword` where the key service alone keeps it, `none` where a secret keeps it unstretched. Both are read now.
+
+**A user who set no credential has no synthetic password on Android 13.** On this Bliss install `dumpsys lock_settings` reads `User 0 … CredentialType: None` and `/data/system_de/0/spblob` does not exist. vold stores that user's CE key in `/data/misc/vold/user_keys/ce/0/current` the way it stores the DE key: `stretching` is `nopassword`, a keymaster blob is present, and `retrieveKey` unwraps it with the key service alone (`usesKeystore()` is true for an empty secret and `stretchSecret` makes the stretched secret empty). Skyward had assumed a protector (blob and synthetic password) for every user without a lock. Now, before looking for a protector, `open_without_credential` looks at the user's CE key directories (vold's names: those beginning with c, newest first). A key whose `stretching` is `nopassword` and that has a keymaster blob is unwrapped with the hardware (`StoredKey::unwrap(Unwrap::Hardware)`), wrapped again for this boot where the mode asks it, and installed. A key kept behind a credential falls through to the synthetic-password path as before.
+
+**Measured on r47 (2026-12-19).** `skyward data` prints `every user's own files can be read`; the decrypt page says 「data 分区已解密」 and the kernel log reads `the users whose own files are still closed: []`. File manager lists /data in plain text (`adb`, `anr`, `apex`, `app`, …). The earlier path is unchanged: on aospa 17 and crDroid 16 the keys have no stretching file, so `without_password()` is false and the protector path is taken.

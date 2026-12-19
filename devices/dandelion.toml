@@ -80,7 +80,15 @@ previous = 2
 # in a recovery, and the beanpod keymaster has nowhere to register without it.
 [[service]]
 path = "/mnt/system_ext/bin/hwservicemanager"
-libraries = ["/mnt/system_ext/lib64", "/mnt/system/system/lib64", "/system/lib64"]
+# The installed system decides where its directory for hardware services
+# keeps its program: aospa 17 carries it on system_ext (mounted at
+# /mnt/system_ext), while Bliss 13 for blossom keeps it in the system
+# image, which is mounted at /mnt/system as a root tree. The first of these
+# that is a file is the one started.
+elsewhere = ["/mnt/system/system/bin/hwservicemanager"]
+# Bliss 13's linker takes the libraries of a system program from its
+# bootstrap folder first: without it the directory cannot find libc.so.
+libraries = ["/mnt/system/system/lib64/bootstrap", "/mnt/system_ext/lib64", "/mnt/system/system/lib64", "/system/lib64"]
 user = "system"
 groups = ["system"]
 ready_property = "hwservicemanager.ready"

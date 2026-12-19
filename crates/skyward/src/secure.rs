@@ -215,6 +215,20 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
     if skyward_block::mount::is_mount_point(&at)? {
         return Ok(Some(at));
     }
+    // A system that unpacks its bundles keeps them as directories beside
+    // the files others keep: Bliss 13 keeps com.android.runtime so. The
+    // system's own libraries are links through /apex/<name> (libc.so points
+    // at /apex/com.android.runtime/lib64/bionic/libc.so), and a directory
+    // bundle is not mounted there as a file bundle is: link it so that a
+    // program the system built loads its libraries from it.
+    if let Some(dir) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| p.is_dir()) {
+        let at = Path::new(BUNDLE_MOUNT).join(name);
+        if at.symlink_metadata().is_err() {
+            fs::create_dir_all(BUNDLE_MOUNT)?;
+            std::os::unix::fs::symlink(&dir, &at).with_context(|| format!("link {} to {}", at.display(), dir.display()))?;
+        }
+        return Ok(Some(dir));
+    }
     let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
         return Ok(None);
     };

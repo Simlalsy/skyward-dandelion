@@ -480,6 +480,12 @@ pub struct Service {
     /// unsupported where no program of that name is there.
     #[serde(default)]
     pub also_at: Vec<String>,
+    /// Other places the program may be, tried in order where `path` holds
+    /// no file: the same program may sit on another partition of the
+    /// installed system, or its image may be laid out differently.
+    /// `Service::located` gives the first that is there.
+    #[serde(default)]
+    pub elsewhere: Vec<String>,
     /// The program runs once, to its end, as a service of init's marked
     /// oneshot does: it is not started again, the programs after it start
     /// once it has ended, and it has to end well.
@@ -596,6 +602,20 @@ impl Service {
     pub fn runs_on(&self, props: &HashMap<String, String>) -> bool {
         self.when.as_ref().is_none_or(|p| props.get(&p.property) == Some(&p.value))
     }
+
+    /// The service with its program at the first of `path` and `elsewhere`
+    /// that is a file: a system whose layout keeps the program elsewhere
+    /// gets the one it has, and with none of them there `path` stays, for
+    /// the message to name.
+    pub fn located(&self) -> Service {
+        if Path::new(&self.path).is_file() {
+            return self.clone();
+        }
+        match self.elsewhere.iter().find(|path| Path::new(path).is_file()) {
+            Some(path) => Service { path: path.clone(), ..self.clone() },
+            None => self.clone(),
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -695,6 +715,15 @@ impl DeviceConfig {
                 ensure!(capability(name).is_some(), "[[service]] {}: {name} is not a capability init knows", s.path);
             }
             for path in &s.also_at {
+                let at = Path::new(path);
+                let plain = at.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
+                ensure!(
+                    from_the_top(at) && plain && at.file_name().is_some() && at != Path::new(&s.path),
+                    "[[service]] {}: {path} is not another absolute path to the program",
+                    s.path
+                );
+            }
+            for path in &s.elsewhere {
                 let at = Path::new(path);
                 let plain = at.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
                 ensure!(
@@ -1105,6 +1134,27 @@ mod tests {
             assert_eq!(only.services[0].runs_on(&props(value)), runs, "with ro.sku {value:?}");
             assert!(always.services[0].runs_on(&props(value)));
         }
+    }
+
+    #[test]
+    fn a_program_may_be_at_the_first_of_its_places_that_holds_it() {
+        let dir = std::env::temp_dir().join(format!("skyward-located-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (here, there) = (dir.join("here"), dir.join("there"));
+        let name = |p: &std::path::Path| p.display().to_string();
+        let mut s = DeviceConfig::parse("[device]\ncodename = \"x\"\n[[service]]\npath = \"/odm/bin/a\"\n").unwrap().services.remove(0);
+        s.path = name(&here);
+        s.elsewhere = vec![name(&there)];
+        let _ = std::fs::remove_file(&here);
+        let _ = std::fs::remove_file(&there);
+        assert_eq!(s.located().path, name(&here), "with none there the path given stays, for the message to name");
+        std::fs::write(&there, b"").unwrap();
+        assert_eq!(s.located().path, name(&there), "the first other place that holds the program");
+        std::fs::write(&here, b"").unwrap();
+        assert_eq!(s.located().path, name(&here), "the path given is tried first");
+        let _ = std::fs::remove_file(&here);
+        let _ = std::fs::remove_file(&there);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

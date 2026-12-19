@@ -108,6 +108,7 @@ fn run(phone: &Phone, command: &[String]) -> Result<Started> {
         args: program[1..].to_vec(),
         libraries: libraries_of(&program[0], phone.bundle.as_deref()),
         also_at: Vec::new(),
+        elsewhere: Vec::new(),
         oneshot: true,
         ready_property: None,
         ready_service: None,

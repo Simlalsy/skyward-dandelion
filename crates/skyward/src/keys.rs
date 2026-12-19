@@ -58,6 +58,19 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
         let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
         partitions.push(Partition::mounted(name, &partition.mount_point));
     }
+    // Bliss 13 (blossom) keeps the directory for the hardware services of the
+    // older kind in the system image, where its scripts name it as
+    // /system/bin/hwservicemanager, while aospa 17 carries it on system_ext.
+    // The system image is mounted as a tree whose root holds the directory the
+    // scripts call /system: read it last, so what the other partitions say of
+    // a program keeps its place.
+    let system_image = format!("system{}", slot.suffix());
+    if let Some(partition) = mounted.iter().find(|m| m.partition == system_image) {
+        let root = partition.mount_point.join("system");
+        if root.is_dir() {
+            partitions.push(Partition::mounted("system", root));
+        }
+    }
     Phone::read(partitions, properties, libraries)
 }
 
