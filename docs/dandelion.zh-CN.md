@@ -1336,4 +1336,14 @@ recovery 跑的永远是它自己镜像里的内核；在这台机上，那个�
 
 `skyward/src/ui.rs` 里本移植的护栏（`own_table`）现在既套在 `Wipe` 上，也套在上游新的 `Effect::FactoryReset { keep, systems }` 上：recovery 正在用自带的兜底分区表工作时，重置或擦除被拒绝并显示本移植的提示。`FormatData` 保留护栏；`MeasureWipe` 只读，不受限制。旧的 `reset_asked` 没有了——由上游的 `reset(keep, systems, now)` 接替（它处理保留式重置，也处理 misc 里的系统请求）。`Cargo.lock` 补了一行属于本 fork 的条目：仅本 fork 才有的 `skyward-super` 也随之是 0.6.1。
 
-`cargo ndk --platform 30 clippy --locked --workspace --all-targets -- -D warnings` 通过。这只是合并，还没有为它重新构建 recovery 镜像。
+`cargo ndk --platform 30 clippy --locked --workspace --all-targets -- -D warnings` 通过。从这棵树建出的 r48、r49 与 r15 通用包见 §53。
+
+## 53. r48、r49 与 r15 通用包（2026-12-19 实测）
+
+从 0.6.1 代码树建出的第一批镜像：r48 用 Bliss 13 的内核（`4.19.127-perf-g7288046673d5`，SHA-256 `4d39e59f…d551`），r49 用 aospa 17 的内核（`4.19.325-cip137-st21-Nadeko`，SHA-256 `17486264…2908`）。两张都在手机上启动过：日志为 `dandelion 0.6.1 by Simlalsy recovery up`，各自都画出了首页。
+
+在装着 Bliss 13 的 r48 上点「解密」打开了 data：页面显示 `data 分区已解密`，日志为 `the users whose own files are still closed: []`。重做后的「清除数据」页也画出来了（「恢复出厂设置」副标题写着可保留内部存储，下面是测量到的各部分：内部存储 44.1MB、系统缓存 1.7MB、应用数据……）。没有真的执行重置。
+
+r15 通用包带的是 r48 与 r49。在 r48 的 recovery 里，它的 update-binary 读手机自己的 boot 分区（`4.19.127…`）选了 r48，分区回读 `4d39e59f…d551`；把 aospa 17 的 boot 镜像当作来源，它选了 r49，分区回读 `17486264…2908`；重启后 r49 启动（`uname -r` 为 4.19.325…，日志 `dandelion 0.6.1`）。之后把手机刷回 r48，留在 Bliss 13 上。
+
+大小与 SHA-256：通用 zip 89,739,335 字节 `2554398e…314d`；r48 卡刷包 45,708,325 `6a8c6de5…3fb6`；r49 卡刷包 44,031,947 `4b0ccc39…5c9e`。

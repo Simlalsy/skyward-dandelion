@@ -1947,5 +1947,29 @@ misc) takes its place. `Cargo.lock` needed one entry of its own: the fork-only
 `skyward-super` crate is now 0.6.1 like the rest of the workspace.
 
 `cargo ndk --platform 30 clippy --locked --workspace --all-targets -- -D
-warnings` passes. This is the merge only: no recovery image was rebuilt for it
-yet.
+warnings` passes. The images since built from it, r48 and r49, and the r15 kit are measured in
+§53.
+
+## 53. r48, r49 and the r15 kit (measured 2026-12-19)
+
+The first images built from the 0.6.1 tree: r48 on the Bliss 13 kernel
+(`4.19.127-perf-g7288046673d5`, SHA-256 `4d39e59f…d551`) and r49 on the
+aospa 17 kernel (`4.19.325-cip137-st21-Nadeko`, SHA-256 `17486264…2908`).
+Both started on the phone: the log reads `dandelion 0.6.1 by Simlalsy
+recovery up`, and the home page drew on each.
+
+On r48 with Bliss 13 installed, tapping 解密 opened data: the page read
+`data 分区已解密`, the log `the users whose own files are still closed: []`.
+The rebuilt 清除数据 page drew too (恢复出厂设置 with its subtitle that internal
+storage can be kept, then the measured parts: 内部存储 44.1MB, 系统缓存 1.7MB,
+应用数据, …). The reset itself was not carried out.
+
+The r15 universal kit carries r48 and r49. In the r48 recovery, its
+update-binary read the phone's own boot partition (`4.19.127…`) and chose r48;
+the partition read back `4d39e59f…d551`. Reading the aospa 17 boot image as the
+source, it chose r49 and the partition read back `17486264…2908`; rebooting then
+started r49 (`uname -r` 4.19.325…, `dandelion 0.6.1`). The phone was flashed
+back to r48 and left on Bliss 13.
+
+Sizes and SHA-256: universal zip 89,739,335 bytes `2554398e…314d`; r48
+flashable 45,708,325 `6a8c6de5…3fb6`; r49 flashable 44,031,947 `4b0ccc39…5c9e`.
