@@ -151,6 +151,7 @@ mod tests {
             args: words(args),
             libraries: words(libraries),
             also_at: Vec::new(),
+            elsewhere: Vec::new(),
             oneshot: true,
             ready_property: None,
             ready_service: None,
