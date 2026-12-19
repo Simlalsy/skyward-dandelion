@@ -2,6 +2,7 @@ pub mod encryption;
 pub mod fscrypt;
 pub mod gatekeeper;
 pub mod keystore;
+pub mod keystore2;
 pub mod locksettings;
 pub mod refused;
 pub mod sharedsecret;
@@ -15,8 +16,6 @@ pub mod data;
 pub mod keymaster;
 #[cfg(target_os = "android")]
 pub mod keymint;
-#[cfg(target_os = "android")]
-pub mod keystore2;
 
 #[cfg(target_os = "android")]
 impl keystore::Decryptor for keymint::KeyMint<'_> {

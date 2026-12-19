@@ -65,9 +65,11 @@ The installer, the module loader, dual boot and the rest of the recovery are the
 project's work; its features are documented in
 [kirklin/skyward](https://github.com/kirklin/skyward).
 
-The tree follows upstream **0.6.0**: text editing (undo, selection, find and replace, line numbers),
+The tree follows upstream **0.6.1**: text editing (undo, selection, find and replace, line numbers),
 the file manager's multi-select and new folders, named backups with notes, the adb switch in the
-settings, log export, resumable updates, the WLAN memory and network time, and the brightness curve.
+settings, log export, resumable updates, the WLAN memory and network time, the brightness curve,
+and a factory reset that can keep internal storage or only the backups (and the screen lock) and
+shows what each part takes first.
 
 ## Sending in the logs
 

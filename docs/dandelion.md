@@ -1911,3 +1911,41 @@ on `4.19.325-cip137-st21-Nadeko`, the image of r12). A system needs the
 kernel it was verified with; for a kernel not in `images/kernels.txt`, build
 an image with `skyward-pack recovery --kernel <boot.img>` (§48) and pack the
 kit again.
+
+## 52. Upstream 0.6.1: a factory reset that can keep storage or backups
+
+Upstream 0.6.1 is three commits on top of the 0.6.0 this tree already followed:
+`ea3d5c7` rebuilds wiping; `fdabdfe` names the release; `99785c2` adds the
+GitHub issue forms and pull-request template.
+
+**What is new.** The factory reset page can now keep the owner's internal
+storage whole, or keep only the folder Skyward keeps backups in, leaving the
+screen lock as it is; it can keep the second system as well. Before anything
+is erased, the page measures the data partition and shows what each part takes
+and what holds a reset back (an update the system has yet to finish). A reset
+the system asked for (misc message `--wipe_data`, or a keeping reset with
+`--reset_keeping=storage|backups` and `--keep_systems`) goes through the same
+page and carries on to a start when done. The reading of a system whose keys
+live in the second key service (`keystore2`) grew as well, beside the older
+one this phone uses.
+
+**How the merge went.** Six files conflicted. README.md and README.zh-CN.md
+stay the port's own. In `skyward-sys/src/bcb.rs` upstream added `Keeps` (what a
+keeping reset leaves: all storage or only the backups) and `reset(...)`; both
+are kept, together with the port's note that this phone's misc is `para` in
+MediaTek builds. `skyward-ui/src/app/mod.rs` keeps both new `Effect` variants:
+upstream's `MeasureWipe` and the port's `FormatData`. `pages.rs` and `ui.rs`
+import the union of both sides' names.
+
+In `skyward/src/ui.rs` the port's guard (`own_table`) now wraps upstream's
+`Effect::FactoryReset { keep, systems }` as it wraps `Wipe`: a reset or wipe
+while the recovery is working from its own fallback partition table is refused
+with the message the port shows. `FormatData` keeps its guard. `MeasureWipe` is
+read-only and runs unrestricted. The old `reset_asked` is gone; upstream's
+`reset(keep, systems, now)` (which handles keeping resets and the request in
+misc) takes its place. `Cargo.lock` needed one entry of its own: the fork-only
+`skyward-super` crate is now 0.6.1 like the rest of the workspace.
+
+`cargo ndk --platform 30 clippy --locked --workspace --all-targets -- -D
+warnings` passes. This is the merge only: no recovery image was rebuilt for it
+yet.

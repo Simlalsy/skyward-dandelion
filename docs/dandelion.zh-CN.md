@@ -1325,3 +1325,15 @@ recovery 跑的永远是它自己镜像里的内核；在这台机上，那个�
 真机实测（2026-12-19）：在 r47 里、装有 Bliss 13 时（boot 分区 banner 为 `4.19.127-perf-g7288046673d5`），通用 update-binary 取的是 r47 镜像；recovery 分区回读的 SHA-256 是 `71c24f40f7fe5d22ff0d94253a99625ef181b223715afc4e6753d4337a455c42`（r47 自己的）。把 boot 改从 `boot-stock-aospa17.img` 的 `4.19.325-cip137-st21-Nadeko` 读，取的是 r39 镜像；回读 `effba0aa3f373dc4dd5bf122db8e5f5d935aa77d12d7ce794f9b60926ac07ca0`（r39 自己的）。再走一次正常路径就换回 r47。
 
 这个包是 `skyward-dandelion-universal-flashable.zip`（89,670,853 字节，SHA-256 `455ff19cc0168391725a2950b86efe7dc34a6864b7710e3bc23717c17da955b2`）：r47（建在 `4.19.127-perf-g7288046673d5` 上，r13 的镜像）和 r39（建在 `4.19.325-cip137-st21-Nadeko` 上，r12 的镜像）。系统要对应它验证过的内核；`images/kernels.txt` 里没有的内核，用 `skyward-pack recovery --kernel <boot.img>` 重新建一份镜像再加进来（§48）。
+
+## 52. 上游 0.6.1：可以保留内部存储或只保留备份的恢复出厂设置
+
+上游 0.6.1 是在本树已跟随的 0.6.0 之上的三个提交：`ea3d5c7` 重做擦除页，`fdabdfe` 发版，`99785c2` 加上 GitHub 的 issue 表单与 PR 模板。
+
+**新东西。** 恢复出厂设置页现在可以把机主的内部存储整个保留，或只保留 Skyward 存放备份的那个文件夹（锁屏不变）；还可以保留第二套系统。擦除之前页面会测量 data 分区，显示每一部分占多少，以及是什么挡住了重置（系统还要先完成的更新）。系统请求的重置（misc 消息 `--wipe_data`，或带 `--reset_keeping=storage|backups` 与 `--keep_systems` 的保留式重置）走同一个页面，完成后继续开机。读取密钥存在第二套密钥服务（`keystore2`）的系统的那部分也扩了，与本机用的旧一套并存。
+
+**合并怎么做。** 六个文件冲突。README.md 与 README.zh-CN.md 保持本移植自己的。`skyward-sys/src/bcb.rs` 里上游加了 `Keeps`（保留式重置留下什么：全部存储还是只留备份）和 `reset(...)`，两者都保留，并保留本移植的说明：本机 misc 在联发科构建里叫 `para`。`skyward-ui/src/app/mod.rs` 两个新 `Effect` 变体都留：上游的 `MeasureWipe` 与本移植的 `FormatData`。`pages.rs` 与 `ui.rs` 的导入取双方并集。
+
+`skyward/src/ui.rs` 里本移植的护栏（`own_table`）现在既套在 `Wipe` 上，也套在上游新的 `Effect::FactoryReset { keep, systems }` 上：recovery 正在用自带的兜底分区表工作时，重置或擦除被拒绝并显示本移植的提示。`FormatData` 保留护栏；`MeasureWipe` 只读，不受限制。旧的 `reset_asked` 没有了——由上游的 `reset(keep, systems, now)` 接替（它处理保留式重置，也处理 misc 里的系统请求）。`Cargo.lock` 补了一行属于本 fork 的条目：仅本 fork 才有的 `skyward-super` 也随之是 0.6.1。
+
+`cargo ndk --platform 30 clippy --locked --workspace --all-targets -- -D warnings` 通过。这只是合并，还没有为它重新构建 recovery 镜像。
