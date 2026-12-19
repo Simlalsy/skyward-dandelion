@@ -262,6 +262,12 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     let mut closed = Vec::new();
     let mut owner = Note::default();
     for user in open_users(service)? {
+        // Android 13 keeps no synthetic password for a user who set no
+        // credential: the key to their files is kept by the key service
+        // alone and opens with nothing a user knows.
+        if open_service_kept_key(service, user)? {
+            continue;
+        }
         let protector = protector(user)?;
         match protector.lock {
             None => {
@@ -409,6 +415,53 @@ fn open_users(service: &KeyMint) -> Result<Vec<u32>> {
         install(&raw, wrapped)?;
     }
     Ok(users)
+}
+
+/// The places vold looks for a user's own key, in the order it tries them:
+/// the directories under the user's that begin with a c, newest name first.
+fn own_key_dirs(user: u32) -> Result<Vec<PathBuf>> {
+    let dir = Path::new(USER_KEYS).join("ce").join(user.to_string());
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("read {}", dir.display())),
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir() && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('c')))
+        .collect();
+    dirs.sort();
+    dirs.reverse();
+    Ok(dirs)
+}
+
+/// Let in the key for the files of `user` that the phone keeps by its key
+/// service alone. Android 13 stores the key of a user who set no credential
+/// this way: wrapped by the hardware with nothing stretched into it, and no
+/// synthetic password behind it. The key is let in the way the one for the
+/// files readable before anyone signs in is. Says whether such a key was
+/// found and let in; a key kept behind a credential is left to
+/// [`open_user_files`].
+fn open_service_kept_key(service: &KeyMint, user: u32) -> Result<bool> {
+    for dir in own_key_dirs(user)? {
+        let stored = StoredKey::load(&dir).with_context(|| format!("read the key in {}", dir.display()))?;
+        if !stored.without_password() {
+            continue;
+        }
+        let mode = std::fs::read_to_string(FILE_MODE).with_context(|| format!("read {FILE_MODE}"))?;
+        let wrapped = crate::fscrypt::hardware_wrapped(mode.trim());
+        let raw = stored.unwrap(Unwrap::Hardware(service)).with_context(|| format!("unwrap the key in {}", dir.display()))?;
+        let raw = match wrapped {
+            true => service.ephemeral_storage_key(&raw).with_context(|| format!("make the key in {} usable now", dir.display()))?,
+            false => raw,
+        };
+        install(&raw, wrapped)?;
+        if user == OWNER {
+            show_owner_storage()?;
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Where a phone keeps what it needs to recover a user's own secret.

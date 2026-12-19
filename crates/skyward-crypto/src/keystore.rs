@@ -70,6 +70,10 @@ pub struct StoredKey {
     /// The hash of the blob whose erasure makes the key unrecoverable.
     /// Directories written without one hash nothing.
     secdiscardable_hash: Vec<u8>,
+    /// What Android 13 recorded about the secret the key was wrapped with,
+    /// where it wrote the file down: "nopassword" where the key service
+    /// keeps it, "none" where it is kept by a secret that was not stretched.
+    stretching: Option<String>,
 }
 
 impl StoredKey {
@@ -79,9 +83,19 @@ impl StoredKey {
         if version.trim() != VERSION {
             bail!("{} is written in layout {}, Skyward reads layout {VERSION}", dir.display(), version.trim());
         }
-        if dir.join(FN_STRETCHING).exists() {
-            bail!("{} was written by an Android too old for Skyward to read", dir.display());
-        }
+        // Android 13 writes what was done to the secret the key is wrapped
+        // with: "nopassword" where the key service keeps it (the secret is
+        // empty, the application id is the secdiscardable hash alone, as in
+        // a directory written without the file), "none" where it is not
+        // stretched, something else - parameters - where a password is.
+        let stretching = match fs::read_to_string(dir.join(FN_STRETCHING)) {
+            Ok(stretching) => match stretching.trim() {
+                "nopassword" | "none" => Some(stretching.trim().to_string()),
+                other => bail!("{} stretches its key with {other:?}, which Skyward does not read", dir.display()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("read {}", dir.join(FN_STRETCHING).display())),
+        };
         let secdiscardable_hash = match dir.join(FN_SECDISCARDABLE).exists() {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
             false => Vec::new(),
@@ -104,7 +118,15 @@ impl StoredKey {
             }
             false => (None, None),
         };
-        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, marked_blob, secdiscardable_hash })
+        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, marked_blob, secdiscardable_hash, stretching })
+    }
+
+    /// Whether the phone keeps this key by its key service alone, with no
+    /// password stretched into it: how Android 13 stores the key of a user
+    /// who set no credential. Such a key is unwrapped like the one for the
+    /// files readable before anyone signs in, with nothing a user knows.
+    pub fn without_password(&self) -> bool {
+        self.stretching.as_deref() == Some("nopassword") && self.key_blob.is_some()
     }
 
     /// What the wrapping is bound to: the directory's own hash and whatever
@@ -204,6 +226,7 @@ mod tests {
             key_blob: None,
             marked_blob: None,
             secdiscardable_hash: hash_with_prefix(SECDISCARDABLE_PREFIX, secdiscardable),
+            stretching: None,
         }
     }
 
@@ -252,15 +275,30 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_in_an_older_layout_is_refused() {
-        let dir = tempdir("older-layout");
+    fn a_directory_stretched_another_way_is_refused_and_a_later_layout_too() {
+        let dir = tempdir("stretched-unknown");
         fs::write(dir.join(FN_VERSION), "1").unwrap();
         fs::write(dir.join(FN_ENCRYPTED_KEY), [0u8; 64]).unwrap();
         fs::write(dir.join(FN_STRETCHING), "scrypt 15 8 1").unwrap();
-        assert!(refusal(&dir).contains("too old"), "{}", refusal(&dir));
+        assert!(refusal(&dir).contains("does not read"), "{}", refusal(&dir));
         fs::remove_file(dir.join(FN_STRETCHING)).unwrap();
         fs::write(dir.join(FN_VERSION), "2").unwrap();
         assert!(refusal(&dir).contains("layout 2"), "{}", refusal(&dir));
+    }
+
+    #[test]
+    fn a_key_the_key_service_alone_keeps_is_known_by_its_stretching() {
+        let dir = tempdir("nopassword");
+        fs::write(dir.join(FN_VERSION), "1").unwrap();
+        fs::write(dir.join(FN_ENCRYPTED_KEY), [0u8; 64]).unwrap();
+        fs::write(dir.join(FN_STRETCHING), "nopassword").unwrap();
+        assert!(!StoredKey::load(&dir).unwrap().without_password(), "no key blob, no key the key service keeps");
+        fs::write(dir.join(FN_KEY_BLOB), b"a blob the key service owns").unwrap();
+        assert!(StoredKey::load(&dir).unwrap().without_password());
+        fs::write(dir.join(FN_STRETCHING), "none").unwrap();
+        assert!(!StoredKey::load(&dir).unwrap().without_password(), "kept by a secret, not by the key service alone");
+        fs::remove_file(dir.join(FN_STRETCHING)).unwrap();
+        assert!(!StoredKey::load(&dir).unwrap().without_password());
     }
 
     #[test]
